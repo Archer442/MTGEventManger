@@ -1,6 +1,8 @@
 from datetime import datetime
+import json
 import os
 import random
+import re
 
 
 class EventMenager:
@@ -12,6 +14,19 @@ class EventMenager:
 
     # Percorso fisso nella cartella Documenti dell'utente
     CARTELLA_DATI = os.path.join(os.path.expanduser("~"), "Documents", "MTGA_Event_Manager", "dati")
+    FILE_IMPORTATI = os.path.join(CARTELLA_DATI, "log_importati.txt")
+
+    # Percorso standard del Player.log di MTG Arena su Windows
+    PERCORSO_LOG_MTGA = os.path.join(
+        os.path.expanduser("~"),
+        "AppData", "LocalLow", "Wizards Of The Coast", "MTGA", "Player.log"
+    )
+
+    # Parole chiave di esclusione per evitare di importare BO3 o altri formati
+    ESCLUSIONI_EVENTO = (
+        "trad", "bo3", "alchemy", "historic", "timeless",
+        "explorer", "pioneer", "brawl", "draft", "sealed", "mwm"
+    )
 
     # Tabella ricompense BO1: chiave = vittorie, valore = (gemme, buste, pip)
     ricompense = {
@@ -37,23 +52,35 @@ class EventMenager:
         self.vittorie_tot = 0
         self.sconfitte_tot = 0
         self.eventi_tot = 0
-        self.eventi_vinti = 0  # Eventi con almeno 4 vittorie
+        self.eventi_vinti = 0
+
+        # Cache per evitare riletture inutili se Player.log non è stato modificato
+        self._ultimo_mtime_log = None
+        self._ultima_size_log = None
 
         self.carica_mese_corrente()
 
-    def nomefile_mese(self):
-        """Restituisce il percorso completo del file relativo al mese e anno correnti."""
+    def nomefile_mese(self, data_str=None):
+        """Restituisce il percorso del file mensile (in base a data_str gg/mm/aaaa o al mese corrente)."""
+        if data_str:
+            try:
+                dt = datetime.strptime(data_str, "%d/%m/%Y")
+                return os.path.join(self.CARTELLA_DATI, dt.strftime("eventi_%Y_%m.txt"))
+            except ValueError:
+                pass
         nome_file = datetime.now().strftime("eventi_%Y_%m.txt")
         return os.path.join(self.CARTELLA_DATI, nome_file)
 
-    def aggiungi_evento(self, vittorie, sconfitte, metodo_pagamento):
-        """Salva un nuovo evento sul file del mese corrente e aggiorna i totali in memoria."""
-        data = datetime.now().strftime("%d/%m/%Y")
+    def aggiungi_evento(self, vittorie, sconfitte, metodo_pagamento, data_custom=None):
+        """Salva un nuovo evento sul file del mese corretto e aggiorna i totali in memoria."""
+        data = data_custom if data_custom else datetime.now().strftime("%d/%m/%Y")
+        percorso_target = self.nomefile_mese(data)
 
-        with open(self.nomefile_mese(), "a", encoding="utf-8") as f:
+        with open(percorso_target, "a", encoding="utf-8") as f:
             f.write(f"{data};{vittorie};{sconfitte};{metodo_pagamento}\n")
 
-        self.aggiorna_dati(vittorie, sconfitte, metodo_pagamento)
+        if self.modalita == "lifetime" or percorso_target == self.nomefile_mese():
+            self.aggiorna_dati(vittorie, sconfitte, metodo_pagamento)
 
     def aggiorna_dati(self, vittorie, sconfitte, metodo_pagamento):
         """Somma le ricompense e scala i costi di un singolo evento ai contatori attivi."""
@@ -200,6 +227,256 @@ class EventMenager:
                     eventi.extend(self.leggi_eventi_file(percorso))
         return list(reversed(eventi))
 
+    # =========================================================================
+    # PARSER AUTOMATICO LOG MTG ARENA (Player.log)
+    # =========================================================================
+    def _carica_id_importati(self):
+        if not os.path.exists(self.FILE_IMPORTATI):
+            return set()
+        with open(self.FILE_IMPORTATI, "r", encoding="utf-8") as f:
+            return {riga.strip() for riga in f if riga.strip()}
+
+    def _salva_id_importato(self, run_id):
+        with open(self.FILE_IMPORTATI, "a", encoding="utf-8") as f:
+            f.write(f"{run_id}\n")
+
+    @classmethod
+    def _is_nome_evento_standard_bo1(cls, ev_name):
+        """Verifica se il nome interno dell'evento MTGA corrisponde a uno Standard Event BO1."""
+        if not ev_name:
+            return False
+        nome_low = str(ev_name).lower()
+        if any(escl in nome_low for escl in cls.ESCLUSIONI_EVENTO):
+            return False
+        return (
+            "constructed_event" in nome_low
+            or "standard_event" in nome_low
+        )
+
+    @staticmethod
+    def _estrai_blocchi_json_con_data(testo):
+        """
+        Estrae oggetti JSON di primo livello dal log associando a ciascuno
+        la data reale del log più vicina (es. '14/12/2026 16:57:03').
+        """
+        blocchi = []
+        profondita = 0
+        inizio = None
+        in_stringa = False
+        escape = False
+
+        regex_data = re.compile(r"(\d{2}/\d{2}/\d{4})\s+\d{2}:\d{2}:\d{2}")
+        ultima_data_trovata = datetime.now().strftime("%d/%m/%Y")
+        ultimo_idx_scansionato = 0
+
+        for i, ch in enumerate(testo):
+            if escape:
+                escape = False
+                continue
+            if ch == "\\":
+                escape = True
+                continue
+            if ch == '"':
+                in_stringa = not in_stringa
+                continue
+            if in_stringa:
+                continue
+
+            if ch == "{":
+                if profondita == 0:
+                    # Aggiorna la data leggendo l'intestazione tra il blocco precedente e questo
+                    intestazione = testo[ultimo_idx_scansionato:i]
+                    date_match = regex_data.findall(intestazione)
+                    if date_match:
+                        ultima_data_trovata = date_match[-1]
+                    inizio = i
+                profondita += 1
+            elif ch == "}" and profondita > 0:
+                profondita -= 1
+                if profondita == 0 and inizio is not None:
+                    pezzo = testo[inizio:i + 1]
+                    ultimo_idx_scansionato = i + 1
+                    try:
+                        blocchi.append((ultima_data_trovata, json.loads(pezzo)))
+                    except Exception:
+                        pass
+                    inizio = None
+        return blocchi
+
+    def _cerca_corsi_ricorsivo(self, nodo, data_blocco, metodi_ingresso, run_concluse):
+        """Scansiona ricorsivamente i payload JSON di MTGA per trovare iscrizioni e run concluse."""
+        if isinstance(nodo, dict):
+            ev_name = (
+                nodo.get("EventName")
+                or nodo.get("InternalEventName")
+                or nodo.get("eventName")
+                or ""
+            )
+            course_id = str(nodo.get("CourseId") or nodo.get("Id") or nodo.get("courseId") or "")
+
+            # 1. Rileva il metodo di pagamento all'iscrizione (EventJoin / EntryCurrency)
+            for chiave_valuta in ("EntryCurrency", "CurrencyType", "entryCurrency", "currencyType"):
+                if chiave_valuta in nodo:
+                    valuta = str(nodo[chiave_valuta]).lower()
+                    if "gem" in valuta:
+                        if course_id:
+                            metodi_ingresso[course_id] = "gemme"
+                        metodi_ingresso["_ultimo_metodo"] = "gemme"
+                    elif "gold" in valuta or "coin" in valuta:
+                        if course_id:
+                            metodi_ingresso[course_id] = "oro"
+                        metodi_ingresso["_ultimo_metodo"] = "oro"
+
+            # Controllo variazione inventario (-2500 Gold o -375 Gems) prima/durante l'iscrizione
+            for chiave_delta in ("Delta", "delta", "InventoryDelta"):
+                delta = nodo.get(chiave_delta)
+                if isinstance(delta, dict):
+                    gold_d = delta.get("GoldDelta") or delta.get("goldDelta") or delta.get("Gold")
+                    gems_d = delta.get("GemsDelta") or delta.get("gemsDelta") or delta.get("Gems")
+                    if gold_d == -self.costo_oro:
+                        metodi_ingresso["_ultimo_metodo"] = "oro"
+                    elif gems_d == -self.costo_gemme:
+                        metodi_ingresso["_ultimo_metodo"] = "gemme"
+
+            # 2. Rileva lo stato del corso evento (Course / Courses / EventGetCoursesV2)
+            if self._is_nome_evento_standard_bo1(ev_name):
+                modulo = str(nodo.get("CurrentModule") or nodo.get("currentModule") or "")
+                wins = nodo.get("CurrentWins") if "CurrentWins" in nodo else nodo.get("currentWins")
+                losses = nodo.get("CurrentLosses") if "CurrentLosses" in nodo else nodo.get("currentLosses")
+
+                if wins is None and isinstance(nodo.get("WinLossRecord"), dict):
+                    wins = nodo["WinLossRecord"].get("Wins")
+                    losses = nodo["WinLossRecord"].get("Losses")
+
+                if isinstance(wins, int) and isinstance(losses, int):
+                    run_finita = (
+                        modulo in {"ClaimPrize", "Complete", "EventComplete"}
+                        or wins == 7
+                        or losses == 3
+                    )
+                    # Valida che lo score sia un risultato BO1 reale e completo
+                    score_valido = (wins == 7 and 0 <= losses <= 2) or (losses == 3 and 0 <= wins <= 6)
+                    if run_finita and score_valido:
+                        uid = course_id if course_id else f"{ev_name}_{data_blocco}_{wins}W_{losses}L"
+                        metodo = (
+                            metodi_ingresso.get(course_id)
+                            or metodi_ingresso.get("_ultimo_metodo")
+                            or "oro"
+                        )
+                        run_concluse[uid] = {
+                            "uid": uid,
+                            "data": data_blocco,
+                            "vittorie": wins,
+                            "sconfitte": losses,
+                            "metodo": metodo
+                        }
+
+            for valore in nodo.values():
+                if isinstance(valore, str) and valore.startswith("{"):
+                    try:
+                        sub = json.loads(valore)
+                        self._cerca_corsi_ricorsivo(sub, data_blocco, metodi_ingresso, run_concluse)
+                    except Exception:
+                        pass
+                else:
+                    self._cerca_corsi_ricorsivo(valore, data_blocco, metodi_ingresso, run_concluse)
+
+        elif isinstance(nodo, list):
+            for item in nodo:
+                self._cerca_corsi_ricorsivo(item, data_blocco, metodi_ingresso, run_concluse)
+
+    def sincronizza_da_log_mtga(self, percorso_custom=None, solo_nuove_modifiche=False):
+        """
+        Legge il file Player.log di MTGA, estrae eventuali Standard Event BO1 conclusi
+        non ancora registrati e li importa automaticamente con la data reale del log.
+        """
+        percorso = percorso_custom or self.PERCORSO_LOG_MTGA
+        if not os.path.exists(percorso):
+            return {
+                "stato": "file_non_trovato",
+                "importati": 0,
+                "messaggio": f"File Player.log non trovato in:\n{percorso}\n\nAssicurati che MTG Arena sia installato su questo PC."
+            }
+
+        try:
+            stat = os.stat(percorso)
+            if solo_nuove_modifiche:
+                if stat.st_mtime == self._ultimo_mtime_log and stat.st_size == self._ultima_size_log:
+                    return {"stato": "nessuna_novita", "importati": 0, "messaggio": ""}
+
+            self._ultimo_mtime_log = stat.st_mtime
+            self._ultima_size_log = stat.st_size
+
+            with open(percorso, "r", encoding="utf-8", errors="ignore") as f:
+                # Nel polling automatico leggiamo gli ultimi 800 KB per mantenere la UI istantanea
+                if solo_nuove_modifiche and stat.st_size > 800_000:
+                    f.seek(stat.st_size - 800_000)
+                contenuto = f.read()
+        except Exception as e:
+            return {
+                "stato": "errore",
+                "importati": 0,
+                "messaggio": f"Impossibile leggere il log di MTGA:\n{e}"
+            }
+
+        detailed_attivo = (
+            "DETAILED LOGS: ENABLED" in contenuto.upper()
+            or "UnityCrossThreadLogger" in contenuto
+            or "CourseId" in contenuto
+        )
+
+        blocchi = self._estrai_blocchi_json_con_data(contenuto)
+        metodi_ingresso = {}
+        run_concluse = {}
+
+        for data_blocco, b in blocchi:
+            self._cerca_corsi_ricorsivo(b, data_blocco, metodi_ingresso, run_concluse)
+
+        gia_importati = self._carica_id_importati()
+        nuovi_importati = []
+
+        for uid, dati in run_concluse.items():
+            if uid not in gia_importati:
+                self.aggiungi_evento(
+                    dati["vittorie"],
+                    dati["sconfitte"],
+                    dati["metodo"],
+                    data_custom=dati["data"]
+                )
+                self._salva_id_importato(uid)
+                nuovi_importati.append(dati)
+
+        if nuovi_importati:
+            self._ricarica_vista_attiva()
+            return {
+                "stato": "ok",
+                "importati": len(nuovi_importati),
+                "dettagli": nuovi_importati,
+                "messaggio": f"Importati {len(nuovi_importati)} nuovi Standard Event BO1 dal log di MTGA!"
+            }
+
+        if not detailed_attivo and not solo_nuove_modifiche:
+            return {
+                "stato": "log_disabilitati",
+                "importati": 0,
+                "messaggio": (
+                    "I 'Detailed Logs' sembrano disattivati su MTG Arena.\n\n"
+                    "Per attivarli:\n"
+                    "1. Apri MTG Arena -> Impostazioni (rotella in alto a destra)\n"
+                    "2. Vai su 'Account'\n"
+                    "3. Spunta 'Detailed Logs (Plugin Support)' e riavvia il gioco."
+                )
+            }
+
+        return {
+            "stato": "nessuna_novita",
+            "importati": 0,
+            "messaggio": "Nessun nuovo Standard Event BO1 concluso trovato nel log attuale di MTGA."
+        }
+
+    # =========================================================================
+    # SIMULATORE MONTE CARLO
+    # =========================================================================
     def _esegui_singolo_ciclo(self, prob_vittoria, num_eventi=None, oro_iniziale=None, salva_storico=True):
         """Esegue un singolo ciclo di simulazione reinvestendo le gemme vinte."""
         storico_sim = [] if salva_storico else None
@@ -291,19 +568,15 @@ class EventMenager:
         }
 
     def simula_eventi(self, winrate_pct, num_eventi=None, oro_iniziale=None, cicli_media=500):
-        """
-        Simula un ciclo dettagliato + calcola la media attesa su `cicli_media` (default 500) ripetizioni.
-        """
+        """Simula un ciclo dettagliato + calcola la media attesa su `cicli_media` ripetizioni."""
         prob_vittoria = max(0.0, min(1.0, winrate_pct / 100.0))
 
-        # 1. Singolo ciclo visibile riga per riga
         singolo = self._esegui_singolo_ciclo(prob_vittoria, num_eventi, oro_iniziale, salva_storico=True)
 
         tot_partite = singolo["vittorie_partite"] + singolo["sconfitte_partite"]
         singolo["wr_reale_partite"] = round((singolo["vittorie_partite"] / tot_partite) * 100, 1) if tot_partite else 0.0
         singolo["wr_eventi"] = round((singolo["eventi_vinti"] / singolo["num_eventi"]) * 100, 1) if singolo["num_eventi"] else 0.0
 
-        # 2. Media su N cicli fissi (es. 500) per annullare la varianza
         somma_diff = 0
         somma_buste = 0
         somma_run = 0
