@@ -1,10 +1,14 @@
 import ctypes
 import os
 import struct
+import sys
 import tempfile
+import threading
 import tkinter as tk
-from tkinter import ttk
+
+import UIKit as ui
 from EventManager import EventMenager
+from UIKit import Tema, font, px
 
 
 def _imposta_app_id_windows():
@@ -15,178 +19,165 @@ def _imposta_app_id_windows():
         pass
 
 
-class DarkScrollbar(tk.Canvas):
-    """Scrollbar personalizzata sottile e moderna in stile Dark Antracite."""
+# Impedisce che l'import dal log e la UI scrivano insieme sui file degli eventi
+_LOCK_DATI = threading.Lock()
 
-    def __init__(
-        self, parent, command=None, width=10,
-        track_color="#181A1F", thumb_color="#353B48",
-        hover_color="#4B5563", active_color="#38BDF8"
-    ):
-        super().__init__(
-            parent, width=width, bg=track_color,
-            highlightthickness=0, bd=0, cursor="hand2"
+
+class _LettoreLog(EventMenager):
+    """Manager separato che analizza Player.log in un thread, così la finestra non si blocca."""
+
+    def aggiungi_evento(self, *args, **kwargs):
+        with _LOCK_DATI:
+            super().aggiungi_evento(*args, **kwargs)
+
+    def _ricarica_vista_attiva(self):
+        """I totali li ricarica la UI sul proprio manager."""
+
+
+class SchedaWinrate(ui.Scheda):
+    """Due anelli: win rate delle partite e degli eventi."""
+
+    def __init__(self, parent, anim):
+        super().__init__(parent, anim, height=px(132), width=px(470))
+        self._d = px(92)
+        self.partite = self._crea("Partite")
+        self.eventi = self._crea("Eventi vinti")
+
+    def _crea(self, titolo):
+        return {
+            "anello": ui.Anello(self, self._d, px(8), Tema.SCHEDA),
+            "perc": self.create_text(0, 0, font=font(18, True), fill=Tema.TESTO, text="0%"),
+            "titolo": self.create_text(0, 0, font=font(14, True), fill=Tema.TESTO, text=titolo, anchor="w"),
+            "riga1": self.create_text(0, 0, font=font(13), fill=Tema.TESTO_2, anchor="w"),
+            "riga2": self.create_text(0, 0, font=font(12), fill=Tema.TESTO_3, anchor="w"),
+            "valore": 0.0,
+        }
+
+    def disponi(self, w, h):
+        for i, g in enumerate((self.partite, self.eventi)):
+            x = px(20) + i * (w - px(20)) // 2
+            self.coords(g["anello"].item, x, (h - self._d) // 2)
+            self.coords(g["perc"], x + self._d // 2, h // 2)
+            xt = x + self._d + px(16)
+            self.coords(g["titolo"], xt, h // 2 - px(22))
+            self.coords(g["riga1"], xt, h // 2 + px(1))
+            self.coords(g["riga2"], xt, h // 2 + px(22))
+
+    def imposta(self, gruppo, valore, colore, riga1, riga2):
+        self.itemconfigure(gruppo["riga1"], text=riga1)
+        self.itemconfigure(gruppo["riga2"], text=riga2)
+        partenza = gruppo["valore"]
+
+        def passo(t):
+            v = gruppo["valore"] = partenza + (valore - partenza) * t
+            gruppo["anello"].disegna(v / 100, colore)
+            self.itemconfigure(gruppo["perc"], text=f"{v:.1f}%", fill=colore)
+
+        self.anima(gruppo["perc"], 750, passo, ease=ui.esci_quinto)
+
+
+class SchedaShop(ui.Scheda):
+    """Confronto a barre tra buste vinte e buste acquistabili nello shop."""
+
+    def __init__(self, parent, anim):
+        super().__init__(parent, anim, height=px(132), width=px(440))
+        self._verdetto = self.create_text(px(20), px(28), font=font(15, True), fill=Tema.TESTO, anchor="w")
+        self._barre = []
+        for i, nome in enumerate(("Eventi", "Shop")):
+            y = px(66) + i * px(32)
+            self.create_text(px(20), y, text=nome, font=font(13), fill=Tema.TESTO_2, anchor="w")
+            barra = ui.Rettangolo(self, px(5), Tema.BUSTA if i == 0 else "#56637F", Tema.SCHEDA)
+            barra.mostra(False)
+            self._barre.append({
+                "y": y, "barra": barra, "t": 0.0,
+                "testo": self.create_text(0, y, font=font(13, True), fill=Tema.TESTO, anchor="w"),
+            })
+        self._spazio = px(200)
+
+    def disponi(self, w, _h):
+        # Le barre occupano ciò che resta dopo il testo più lungo
+        estremi = [self.bbox(b["testo"]) for b in self._barre]
+        testo = max((e[2] - e[0] for e in estremi if e), default=0)
+        self._spazio = max(px(40), w - px(76) - px(10) - testo - px(20))
+        for b in self._barre:
+            self._disegna_barra(b)
+
+    def _disegna_barra(self, b):
+        x = px(76)
+        lungo = self._spazio * b["t"]
+        visibile = lungo >= px(3)
+        lungo = max(px(10), lungo)
+        b["barra"].mostra(visibile)
+        b["barra"].posiziona(x, b["y"] - px(5), lungo, px(10))
+        self.coords(b["testo"], x + (lungo + px(10) if visibile else 0), b["y"])
+
+    def imposta(self, analisi, colore):
+        self.itemconfigure(self._verdetto, text=analisi["stato"], fill=colore)
+        diff = analisi["differenza"]
+        vinte, shop, golden = analisi["buste_vinte"], analisi["buste_shop"], analisi["golden_pack_shop"]
+        testi = (
+            f"{vinte} buste ({'+' if diff > 0 else ''}{diff})",
+            f"{shop} buste" + (f" + {golden} Golden Pack" if golden else ""),
         )
-        self.command = command
-        self.track_color = track_color
-        self.thumb_color = thumb_color
-        self.hover_color = hover_color
-        self.active_color = active_color
+        massimo = max(vinte, shop, 1)
+        for b, testo in zip(self._barre, testi):
+            self.itemconfigure(b["testo"], text=testo)
+        self.disponi(self.winfo_width(), self.winfo_height())
+        for b, valore in zip(self._barre, (vinte, shop)):
+            self._anima_barra(b, valore / massimo)
 
-        self.lo = 0.0
-        self.hi = 1.0
-        self._dragging = False
-        self._hover = False
-        self._drag_offset = 0.0
+    def _anima_barra(self, b, arrivo):
+        partenza = b["t"]
 
-        self.bind("<Configure>", lambda _e: self._ridisegna())
-        self.bind("<Enter>", self._on_enter)
-        self.bind("<Leave>", self._on_leave)
-        self.bind("<ButtonPress-1>", self._on_press)
-        self.bind("<B1-Motion>", self._on_drag)
-        self.bind("<ButtonRelease-1>", self._on_release)
+        def passo(t):
+            b["t"] = partenza + (arrivo - partenza) * t
+            self._disegna_barra(b)
 
-    def set(self, lo, hi):
-        self.lo = max(0.0, min(1.0, float(lo)))
-        self.hi = max(0.0, min(1.0, float(hi)))
-        self._ridisegna()
-
-    def _on_enter(self, _event):
-        self._hover = True
-        self._ridisegna()
-
-    def _on_leave(self, _event):
-        self._hover = False
-        self._ridisegna()
-
-    def _geom_thumb(self):
-        h = max(1, self.winfo_height())
-        pad_y = 4
-        track_h = max(1, h - 2 * pad_y)
-        span = self.hi - self.lo
-        if span >= 0.999:
-            return None
-        thumb_h = max(28, int(track_h * span))
-        max_top = track_h - thumb_h
-        frac = self.lo / max(1e-6, (1.0 - span))
-        y1 = pad_y + int(max_top * frac)
-        y2 = y1 + thumb_h
-        return y1, y2, pad_y, track_h, thumb_h
-
-    def _ridisegna(self):
-        self.delete("all")
-        geom = self._geom_thumb()
-        if geom is None:
-            return
-        y1, y2, _, _, _ = geom
-        w = max(1, self.winfo_width())
-        x1, x2 = 2, w - 2
-        r = max(2, (x2 - x1) // 2)
-
-        colore = (
-            self.active_color if self._dragging
-            else (self.hover_color if self._hover else self.thumb_color)
-        )
-
-        # Pillola arrotondata
-        if y2 - y1 > 2 * r:
-            self.create_oval(x1, y1, x2, y1 + 2 * r, fill=colore, outline="")
-            self.create_oval(x1, y2 - 2 * r, x2, y2, fill=colore, outline="")
-            self.create_rectangle(x1, y1 + r, x2, y2 - r, fill=colore, outline="")
-        else:
-            self.create_rectangle(x1, y1, x2, y2, fill=colore, outline="")
-
-    def _on_press(self, event):
-        geom = self._geom_thumb()
-        if geom is None or self.command is None:
-            return
-        y1, y2, pad_y, track_h, thumb_h = geom
-        if y1 <= event.y <= y2:
-            self._dragging = True
-            self._drag_offset = event.y - y1
-            self._ridisegna()
-        else:
-            span = self.hi - self.lo
-            max_top = max(1, track_h - thumb_h)
-            target_top = max(0, min(max_top, event.y - pad_y - thumb_h // 2))
-            nuova_lo = (target_top / max_top) * (1.0 - span)
-            self.command("moveto", nuova_lo)
-
-    def _on_drag(self, event):
-        if not self._dragging or self.command is None:
-            return
-        geom = self._geom_thumb()
-        if geom is None:
-            return
-        _, _, pad_y, track_h, thumb_h = geom
-        span = self.hi - self.lo
-        max_top = max(1, track_h - thumb_h)
-        target_top = max(0, min(max_top, event.y - pad_y - self._drag_offset))
-        nuova_lo = (target_top / max_top) * (1.0 - span)
-        self.command("moveto", nuova_lo)
-
-    def _on_release(self, _event):
-        if self._dragging:
-            self._dragging = False
-            self._ridisegna()
+        self.anima(f"barra{b['y']}", 750, passo, ease=ui.esci_quinto)
 
 
 class MTGAEventApp:
-    # Palette colori Dark / Grigio Antracite
-    BG_MAIN = "#121316"
-    BG_HEADER = "#181A1F"
-    BG_CARD = "#1E2128"
-    BG_CARD_ALT = "#252932"
-    BORDER = "#2F3542"
-
-    TEXT_PRIMARY = "#F1F2F6"
-    TEXT_SECONDARY = "#9AA4B2"
-    TEXT_MUTED = "#636E72"
-
-    ACCENT_GOLD = "#F5B041"
-    ACCENT_GEM = "#38BDF8"
-    ACCENT_PACK = "#A855F7"
-    ACCENT_PIP = "#FB923C"
-    ACCENT_GREEN = "#2ECC71"
-    ACCENT_RED = "#E74C3C"
-    ACCENT_BLUE = "#3B82F6"
+    COLONNE = [
+        ("Data", 1.1, "w", "testo"),
+        ("Score", 2.1, "w", "score"),
+        ("Esito", 0.9, "w", "testo"),
+        ("Ingresso", 1.2, "w", "testo"),
+        ("Gemme", 0.8, "e", "testo"),
+        ("Buste", 0.8, "e", "testo"),
+        ("Play-In", 0.8, "e", "testo"),
+    ]
 
     def __init__(self, root):
         self.root = root
+        ui.inizializza(root)
+        self.anim = ui.Animatore(root)
         self.root.title("MTGA Standard Event BO1 — Economy Manager")
-        self.root.geometry("1080x690")
-        self.root.minsize(1000, 630)
-        self.root.configure(bg=self.BG_MAIN)
-        self._colora_barra_titolo(self.root, self.BG_HEADER)
+        self.root.configure(bg=Tema.SFONDO)
+        self.root.attributes("-alpha", 0.0)
+        w = min(px(1120), root.winfo_screenwidth() - px(40))
+        h = min(px(740), root.winfo_screenheight() - px(100))
+        x, y = (root.winfo_screenwidth() - w) // 2, max(0, (root.winfo_screenheight() - h) // 2 - px(30))
+        self.root.geometry(f"{w}x{h}+{x}+{y}")
+        self.root.minsize(min(w, px(1000)), min(h, px(630)))
 
         self._imposta_logo_finestra()
 
         self.manager = EventMenager()
-        self.mappa_eventi_tabella = {}
+        self.lettore_log = _LettoreLog()
+        self.eventi = []
         self.auto_log_attivo = True
+        self._timer_log = None
+        self._lettura_in_corso = False
+        self._import_manuale_in_attesa = False
 
-        self._configura_stili_ttk()
         self._costruisci_interfaccia()
-        self.aggiorna_ui()
+        ui.colora_barra_titolo(self.root, Tema.SFONDO)
+        self.root.update_idletasks()
+        self.aggiorna_ui(cascata=True)
+        self.anim.avvia("ingresso", 260, lambda t: self.root.attributes("-alpha", t))
 
         # Avvia il controllo automatico silenzioso sui log di MTGA
-        self.root.after(1500, self._ciclo_auto_log)
-
-    def _centra_finestra(self, finestra, parent):
-        """Posiziona qualsiasi finestra secondaria al centro esatto della finestra genitore."""
-        finestra.update_idletasks()
-        parent.update_idletasks()
-
-        w = finestra.winfo_width()
-        h = finestra.winfo_height()
-        pw = parent.winfo_width()
-        ph = parent.winfo_height()
-        px = parent.winfo_rootx()
-        py = parent.winfo_rooty()
-
-        x = px + (pw // 2) - (w // 2)
-        y = py + (ph // 2) - (h // 2)
-        finestra.geometry(f"+{max(0, x)}+{max(0, y)}")
+        self._timer_log = self.root.after(1500, self._ciclo_auto_log)
 
     def _imposta_logo_finestra(self):
         """Genera un'icona 32x32 (gemma azzurra su scudo oro/antracite) e la applica a finestra e taskbar Windows."""
@@ -248,883 +239,608 @@ class MTGAEventApp:
         with open(percorso, "wb") as f:
             f.write(ico_header + dir_entry + image_bytes)
 
-    def _mostra_popup_custom(self, parent, titolo, messaggio, tipo="info", chiedi_conferma=False):
-        """Finestra di dialogo scura personalizzata centrata rispetto alla finestra genitore."""
-        risposta = {"valore": False}
-
-        popup = tk.Toplevel(parent)
-        popup.title(titolo)
-        popup.configure(bg=self.BG_CARD)
-        popup.resizable(False, False)
-        popup.transient(parent)
-        popup.grab_set()
-        self._colora_barra_titolo(popup, self.BG_CARD)
-
-        colori_bordo = {
-            "errore": self.ACCENT_RED,
-            "avviso": self.ACCENT_GOLD,
-            "info": self.ACCENT_BLUE
-        }
-        colore_accento = colori_bordo.get(tipo, self.BORDER)
-
-        wrapper = tk.Frame(
-            popup, bg=self.BG_CARD,
-            highlightbackground=colore_accento, highlightthickness=1,
-            padx=22, pady=18
-        )
-        wrapper.pack(fill=tk.BOTH, expand=True)
-
-        tk.Label(
-            wrapper, text=titolo.upper(),
-            bg=self.BG_CARD, fg=colore_accento, font=("Segoe UI", 10, "bold")
-        ).pack(anchor="w")
-
-        tk.Label(
-            wrapper, text=messaggio,
-            bg=self.BG_CARD, fg=self.TEXT_PRIMARY, font=("Segoe UI", 10),
-            justify="left", wraplength=380
-        ).pack(anchor="w", pady=(8, 18))
-
-        btn_row = tk.Frame(wrapper, bg=self.BG_CARD)
-        btn_row.pack(anchor="e")
-
-        def conferma(_event=None):
-            risposta["valore"] = True
-            popup.destroy()
-
-        def annulla(_event=None):
-            risposta["valore"] = False
-            popup.destroy()
-
-        if chiedi_conferma:
-            tk.Button(
-                btn_row, text="Annulla", command=annulla,
-                bg=self.BG_CARD_ALT, fg=self.TEXT_SECONDARY, relief="flat",
-                font=("Segoe UI", 9, "bold"), padx=14, pady=6, cursor="hand2"
-            ).pack(side=tk.LEFT, padx=(0, 8))
-
-            btn_ok = tk.Button(
-                btn_row, text="Conferma", command=conferma,
-                bg=colore_accento, fg="#0F172A" if tipo == "avviso" else "white", relief="flat",
-                font=("Segoe UI", 9, "bold"), padx=16, pady=6, cursor="hand2"
-            )
-            btn_ok.pack(side=tk.LEFT)
-        else:
-            btn_ok = tk.Button(
-                btn_row, text="OK", command=conferma,
-                bg=colore_accento, fg="#0F172A" if tipo == "avviso" else "white", relief="flat",
-                font=("Segoe UI", 9, "bold"), padx=20, pady=6, cursor="hand2"
-            )
-            btn_ok.pack(side=tk.LEFT)
-
-        popup.bind("<Return>", conferma)
-        popup.bind("<Escape>", annulla)
-        btn_ok.focus_set()
-
-        self._centra_finestra(popup, parent)
-        parent.wait_window(popup)
-        return risposta["valore"]
-
-    def _configura_stili_ttk(self):
-        style = ttk.Style()
-        style.theme_use("clam")
-
-        style.configure(
-            "Dark.Treeview",
-            background=self.BG_CARD,
-            foreground=self.TEXT_PRIMARY,
-            fieldbackground=self.BG_CARD,
-            borderwidth=0,
-            rowheight=32,
-            font=("Segoe UI", 10)
-        )
-        style.configure(
-            "Dark.Treeview.Heading",
-            background=self.BG_CARD_ALT,
-            foreground=self.TEXT_SECONDARY,
-            borderwidth=0,
-            font=("Segoe UI", 9, "bold")
-        )
-        style.map("Dark.Treeview", background=[("selected", "#2D3442")])
-
-    def _configura_tag_colori_tabella(self, treeview):
-        """Imposta i colori riga condizionali in base all'esito della run."""
-        treeview.tag_configure("run_trofeo", foreground="#4ADE80", background="#1A2922")
-        treeview.tag_configure("run_vinta", foreground="#86EFAC")
-        treeview.tag_configure("run_persa", foreground="#FCA5A5")
-
-    def _disegna_icona(self, parent, tipo, bg_color):
-        """Disegna icone ad alta definizione in stile MTG Arena (Moneta Oro, Gemma sfaccettata, Busta, PIP)."""
-        c = tk.Canvas(parent, width=26, height=26, bg=bg_color, highlightthickness=0)
-
-        if tipo == "oro":
-            # Moneta d'Oro ufficiale MTGA: bordo bronzo/oro, disco dorato, anello inciso e simbolo Planeswalker
-            c.create_oval(2, 2, 24, 24, fill="#D97706", outline="#92400E", width=1.5)
-            c.create_oval(3, 3, 22, 22, fill="#FBBF24", outline="")
-            c.create_oval(5, 5, 21, 21, outline="#B45309", width=1.2)
-            # Riflesso superiore
-            c.create_arc(4, 4, 21, 21, start=40, extent=100, style="arc", outline="#FEF3C7", width=1.4)
-            # Simbolo scintilla / Planeswalker stilizzato al centro
-            c.create_polygon(
-                13, 7, 15, 11, 18, 13, 15, 15, 13, 19, 11, 15, 8, 13, 11, 11,
-                fill="#78350F", outline=""
-            )
-            c.create_polygon(
-                13, 9, 14, 12, 16, 13, 14, 14, 13, 17, 12, 14, 10, 13, 12, 12,
-                fill="#FDE68A", outline=""
-            )
-
-        elif tipo == "gemme":
-            # Gemma ufficiale MTGA: taglio ottagonale allungato sfaccettato con riflessi interni
-            # Base esterna
-            c.create_polygon(
-                13, 1, 22, 7, 22, 18, 13, 25, 4, 18, 4, 7,
-                fill="#0284C7", outline="#0369A1", width=1.2
-            )
-            # Faccetta superiore sinistra (luce)
-            c.create_polygon(13, 1, 4, 7, 9, 10, 13, 6, fill="#BAE6FD", outline="")
-            # Faccetta superiore destra
-            c.create_polygon(13, 1, 22, 7, 17, 10, 13, 6, fill="#38BDF8", outline="")
-            # Faccetta laterale sinistra
-            c.create_polygon(4, 7, 9, 10, 9, 16, 4, 18, fill="#7DD3FC", outline="")
-            # Faccetta laterale destra (ombra)
-            c.create_polygon(22, 7, 17, 10, 17, 16, 22, 18, fill="#0369A1", outline="")
-            # Faccetta inferiore
-            c.create_polygon(4, 18, 9, 16, 17, 16, 22, 18, 13, 25, fill="#075985", outline="")
-            # Tavola centrale brillante
-            c.create_polygon(13, 6, 17, 10, 17, 16, 13, 19, 9, 16, 9, 10, fill="#38BDF8", outline="#E0F2FE", width=0.8)
-
-        elif tipo == "ingressi":
-            # Biglietto ingresso evento con gemma MTGA incastonata
-            c.create_rectangle(2, 6, 24, 20, fill="#064E3B", outline="#34D399", width=1.5)
-            c.create_line(6, 6, 6, 20, fill="#34D399", dash=(2, 2))
-            c.create_line(20, 6, 20, 20, fill="#34D399", dash=(2, 2))
-            c.create_polygon(13, 8, 17, 11, 17, 15, 13, 18, 9, 15, 9, 11, fill="#38BDF8", outline="#BAE6FD", width=1)
-
-        elif tipo == "buste":
-            # Booster pack MTGA con sigilli dorati e gemma/simbolo centrale
-            c.create_rectangle(5, 2, 21, 24, fill="#581C87", outline="#C084FC", width=1.2)
-            c.create_rectangle(6, 6, 20, 20, fill="#7E22CE", outline="")
-            c.create_rectangle(5, 2, 21, 6, fill="#D97706", outline="#FBBF24", width=0.8)
-            c.create_rectangle(5, 20, 21, 24, fill="#D97706", outline="#FBBF24", width=0.8)
-            c.create_polygon(13, 9, 17, 13, 13, 17, 9, 13, fill="#FBBF24", outline="#FEF3C7", width=0.8)
-
-        elif tipo == "pip":
-            # Medaglia Play-In Point MTGA
-            c.create_oval(2, 2, 24, 24, fill="#C2410C", outline="#FB923C", width=1.5)
-            c.create_oval(5, 5, 21, 21, fill="#EA580C", outline="#FDBA74", width=1)
-            c.create_polygon(
-                13, 6, 15, 10, 19, 10, 16, 13, 17, 18, 13, 15, 9, 18, 10, 13, 7, 10, 11, 10,
-                fill="#FEF08A", outline=""
-            )
-        return c
-
-    def _crea_pill_risorsa(self, parent, tipo_icona, titolo, colore_valore):
-        """Crea un box risorsa compatto per la barra in alto a destra."""
-        box = tk.Frame(parent, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1, padx=10, pady=6)
-        box.pack(side=tk.LEFT, padx=4)
-
-        icona = self._disegna_icona(box, tipo_icona, self.BG_CARD)
-        icona.pack(side=tk.LEFT, padx=(0, 8))
-
-        testi = tk.Frame(box, bg=self.BG_CARD)
-        testi.pack(side=tk.LEFT)
-
-        lbl_val = tk.Label(testi, text="0", bg=self.BG_CARD, fg=colore_valore, font=("Segoe UI", 11, "bold"), anchor="w")
-        lbl_val.pack(fill=tk.X)
-
-        lbl_tit = tk.Label(testi, text=titolo, bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 8), anchor="w")
-        lbl_tit.pack(fill=tk.X)
-
-        return lbl_val
-
+    # =========================================================================
+    # INTERFACCIA PRINCIPALE
+    # =========================================================================
     def _costruisci_interfaccia(self):
-        # ================= TOP BAR =================
-        header = tk.Frame(self.root, bg=self.BG_HEADER, highlightbackground=self.BORDER, highlightthickness=1, padx=16, pady=12)
-        header.pack(fill=tk.X)
+        corpo = tk.Frame(self.root, bg=Tema.SFONDO, padx=px(22), pady=px(18))
+        corpo.pack(fill=tk.BOTH, expand=True)
 
-        left_header = tk.Frame(header, bg=self.BG_HEADER)
-        left_header.pack(side=tk.LEFT, fill=tk.Y)
-
+        # --- Intestazione ---
+        testata = tk.Frame(corpo, bg=Tema.SFONDO)
+        testata.pack(fill=tk.X, pady=(0, px(16)))
         tk.Label(
-            left_header, text="STANDARD EVENT BO1",
-            bg=self.BG_HEADER, fg=self.TEXT_PRIMARY, font=("Segoe UI", 14, "bold")
-        ).pack(anchor="w")
-
-        switch_frame = tk.Frame(left_header, bg=self.BG_HEADER)
-        switch_frame.pack(anchor="w", pady=(6, 0))
-
-        self.btn_mese = tk.Button(
-            switch_frame, text="Mese Corrente", command=self._imposta_mese,
-            bg=self.ACCENT_BLUE, fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=3, cursor="hand2"
+            testata, text="Standard Event BO1", bg=Tema.SFONDO, fg=Tema.TESTO, font=font(22, True), padx=0
+        ).pack(side=tk.LEFT)
+        self.segmento_vista = ui.Segmento(
+            testata, self.anim, [("mese", "Mese corrente"), ("lifetime", "Lifetime")], "mese",
+            command=self._cambia_vista, larghezza=118
         )
-        self.btn_mese.pack(side=tk.LEFT, padx=(0, 4))
+        self.segmento_vista.pack(side=tk.LEFT, padx=(px(22), 0))
+        ui.Bottone(
+            testata, self.anim, "+  Aggiungi evento", self._apri_dialog_evento, stile="primario"
+        ).pack(side=tk.RIGHT)
+        ui.Bottone(
+            testata, self.anim, "Simula run", self._apri_dialog_simulazione
+        ).pack(side=tk.RIGHT, padx=(0, px(10)))
 
-        self.btn_lifetime = tk.Button(
-            switch_frame, text="Lifetime", command=self._imposta_lifetime,
-            bg=self.BG_CARD_ALT, fg=self.TEXT_SECONDARY, relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=3, cursor="hand2"
+        # --- Risorse ---
+        fila = tk.Frame(corpo, bg=Tema.SFONDO)
+        fila.pack(fill=tk.X, pady=(0, px(12)))
+        self.risorse = self._crea_riquadri(fila, (
+            ("oro", "oro", "Oro speso", Tema.ORO),
+            ("gemme", "gemme", "Saldo gemme", Tema.GEMMA),
+            ("ingressi", "ingressi", "Ingressi in gemme", Tema.VERDE),
+            ("buste", "buste", "Buste vinte", Tema.BUSTA),
+            ("pip", "pip", "Play-In Point", Tema.PIP),
+        ))
+
+        # --- Analisi ---
+        analisi = tk.Frame(corpo, bg=Tema.SFONDO)
+        analisi.pack(fill=tk.X, pady=(0, px(12)))
+        analisi.columnconfigure((0, 1), weight=1, uniform="analisi")
+        self.scheda_wr = SchedaWinrate(analisi, self.anim)
+        self.scheda_wr.grid(row=0, column=0, sticky="nsew", padx=(0, px(6)))
+        self.scheda_shop = SchedaShop(analisi, self.anim)
+        self.scheda_shop.grid(row=0, column=1, sticky="nsew", padx=(px(6), 0))
+
+        # --- Storico ---
+        storico = ui.Scheda(corpo, self.anim)
+        storico.pack(fill=tk.BOTH, expand=True)
+        barra = tk.Frame(storico, bg=Tema.SCHEDA)
+        barra.pack(fill=tk.X, padx=px(18), pady=(px(12), px(6)))
+        tk.Label(barra, text="Storico run", bg=Tema.SCHEDA, fg=Tema.TESTO, font=font(15, True), padx=0).pack(side=tk.LEFT)
+        self.lbl_conteggio = tk.Label(barra, bg=Tema.SCHEDA, fg=Tema.TESTO_3, font=font(13))
+        self.lbl_conteggio.pack(side=tk.LEFT, padx=(px(6), 0))
+
+        self.btn_importa = ui.Bottone(
+            barra, self.anim, "Importa da log", self._importa_log_manuale,
+            sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
         )
-        self.btn_lifetime.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_importa.pack(side=tk.RIGHT)
+        ui.Interruttore(
+            barra, self.anim, "Auto-log MTGA", True, self._imposta_auto_log
+        ).pack(side=tk.RIGHT, padx=px(16))
 
-        self.btn_auto_log = tk.Button(
-            switch_frame, text="● Auto-Log MTGA", command=self._toggle_auto_log,
-            bg="#064E3B", fg="#34D399", relief="flat", font=("Segoe UI", 8, "bold"), padx=8, pady=3, cursor="hand2"
+        self.azioni_riga = tk.Frame(barra, bg=Tema.SCHEDA)
+        self.btn_modifica = ui.Bottone(
+            self.azioni_riga, self.anim, "Modifica", self._modifica_selezionato,
+            sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
         )
-        self.btn_auto_log.pack(side=tk.LEFT)
-
-        right_header = tk.Frame(header, bg=self.BG_HEADER)
-        right_header.pack(side=tk.RIGHT)
-
-        self.lbl_oro = self._crea_pill_risorsa(right_header, "oro", "ORO SPESO", self.ACCENT_GOLD)
-        self.lbl_gemme = self._crea_pill_risorsa(right_header, "gemme", "SALDO GEMME", self.ACCENT_GEM)
-        self.lbl_ingressi = self._crea_pill_risorsa(right_header, "ingressi", "INGRESSI GEMME", self.ACCENT_GREEN)
-        self.lbl_buste = self._crea_pill_risorsa(right_header, "buste", "BUSTE VINTE", self.ACCENT_PACK)
-        self.lbl_pip = self._crea_pill_risorsa(right_header, "pip", "PLAY-IN PT", self.ACCENT_PIP)
-
-        # ================= CORPO CENTRALE =================
-        body = tk.Frame(self.root, bg=self.BG_MAIN, padx=16, pady=16)
-        body.pack(fill=tk.BOTH, expand=True)
-
-        top_cards = tk.Frame(body, bg=self.BG_MAIN)
-        top_cards.pack(fill=tk.X, pady=(0, 14))
-
-        # --- Card 1: Win Rate Partite & Win Rate Eventi ---
-        card_wr = tk.Frame(top_cards, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1, padx=16, pady=12)
-        card_wr.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 8))
-
-        wr_cols = tk.Frame(card_wr, bg=self.BG_CARD)
-        wr_cols.pack(fill=tk.BOTH, expand=True)
-
-        col_partite = tk.Frame(wr_cols, bg=self.BG_CARD)
-        col_partite.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        tk.Label(col_partite, text="WIN RATE PARTITE", bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-
-        wr_row = tk.Frame(col_partite, bg=self.BG_CARD)
-        wr_row.pack(anchor="w", pady=(2, 2))
-
-        self.lbl_winrate = tk.Label(wr_row, text="0.0%", bg=self.BG_CARD, fg=self.TEXT_PRIMARY, font=("Segoe UI", 22, "bold"))
-        self.lbl_winrate.pack(side=tk.LEFT)
-
-        self.lbl_soglia = tk.Label(wr_row, text=" (>52%)", bg=self.BG_CARD, fg=self.TEXT_MUTED, font=("Segoe UI", 9, "bold"))
-        self.lbl_soglia.pack(side=tk.LEFT, pady=(6, 0))
-
-        self.lbl_record = tk.Label(col_partite, text="0V - 0S su 0 partite", bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9))
-        self.lbl_record.pack(anchor="w")
-
-        tk.Frame(wr_cols, bg=self.BORDER, width=1).pack(side=tk.LEFT, fill=tk.Y, padx=14, pady=4)
-
-        col_eventi = tk.Frame(wr_cols, bg=self.BG_CARD)
-        col_eventi.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        tk.Label(col_eventi, text="WIN RATE EVENTI (≥4V)", bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-
-        self.lbl_winrate_eventi = tk.Label(col_eventi, text="0.0%", bg=self.BG_CARD, fg=self.TEXT_PRIMARY, font=("Segoe UI", 22, "bold"))
-        self.lbl_winrate_eventi.pack(anchor="w", pady=(2, 2))
-
-        self.lbl_record_eventi = tk.Label(col_eventi, text="0 vinti - 0 persi (0 tot)", bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9))
-        self.lbl_record_eventi.pack(anchor="w")
-
-        # --- Card 2: Verdetto Worth It ---
-        card_shop = tk.Frame(top_cards, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1, padx=16, pady=12)
-        card_shop.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=8)
-
-        tk.Label(card_shop, text="BILANCIO VS SHOP (WORTH IT?)", bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-
-        self.lbl_verdetto = tk.Label(card_shop, text="Nessun evento registrato", bg=self.BG_CARD, fg=self.TEXT_PRIMARY, font=("Segoe UI", 13, "bold"))
-        self.lbl_verdetto.pack(anchor="w", pady=(6, 4))
-
-        self.lbl_dettaglio_shop = tk.Label(
-            card_shop, text="Buste Eventi: 0  |  Buste Shop equiv.: 0 (+0 Golden Pack)",
-            bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9)
+        self.btn_modifica.pack(side=tk.LEFT, padx=(0, px(8)))
+        self.btn_elimina = ui.Bottone(
+            self.azioni_riga, self.anim, "Elimina", self._elimina_selezionato, stile="pericolo",
+            sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
         )
-        self.lbl_dettaglio_shop.pack(anchor="w")
+        self.btn_elimina.pack(side=tk.LEFT)
 
-        # --- Card 3: Azioni Rapide (+ Aggiungi & Simula) ---
-        card_action = tk.Frame(top_cards, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1, padx=12, pady=10)
-        card_action.pack(side=tk.LEFT, fill=tk.Y, padx=(8, 0))
-
-        btn_aggiungi = tk.Button(
-            card_action, text="+ AGGIUNGI EVENTO", command=lambda: self._apri_dialog_evento(),
-            bg=self.ACCENT_GREEN, fg="#0F172A", activebackground="#27AE60",
-            relief="flat", font=("Segoe UI", 10, "bold"), padx=16, pady=8, cursor="hand2"
+        self.tabella = ui.Tabella(
+            storico, self.anim, self.COLONNE,
+            vuoto="Nessuna run in questo periodo.\nAggiungi un evento o importalo dal log di MTG Arena.",
+            al_cambio=self._su_selezione, al_doppio=self._modifica_selezionato, al_canc=self._elimina_selezionato
         )
-        btn_aggiungi.pack(fill=tk.X, expand=True, pady=(0, 6))
+        self.tabella.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=(0, px(10)))
+        self.avviso = ui.Avviso(storico, self.anim)
 
-        btn_simula = tk.Button(
-            card_action, text="⚡ SIMULA RUN", command=self._apri_dialog_simulazione,
-            bg=self.ACCENT_BLUE, fg="white", activebackground="#2563EB",
-            relief="flat", font=("Segoe UI", 10, "bold"), padx=16, pady=8, cursor="hand2"
+    def _crea_riquadri(self, fila, definizioni):
+        riquadri = {}
+        for i, (chiave, tipo, titolo, colore) in enumerate(definizioni):
+            fila.columnconfigure(i, weight=1, uniform="riquadri")
+            r = ui.Riquadro(fila, self.anim, tipo, titolo, colore)
+            r.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else px(10), 0))
+            riquadri[chiave] = r
+        return riquadri
+
+    def _cambia_vista(self, vista):
+        with _LOCK_DATI:
+            if vista == "mese":
+                self.manager.carica_mese_corrente()
+            else:
+                self.manager.carica_lifetime()
+        self.aggiorna_ui(cascata=True)
+
+    @staticmethod
+    def _riga_tabella(prima_cella, vittorie, sconfitte, metodo, gemme, buste, pip):
+        if vittorie >= 6:
+            colore = Tema.ORO
+        elif vittorie >= 4:
+            colore = Tema.VERDE
+        else:
+            colore = Tema.ROSSO
+
+        def premio(valore, colore_premio):
+            return (f"+{valore}", colore_premio) if valore else ("–", Tema.TESTO_3)
+
+        return {
+            "v": vittorie, "s": sconfitte,
+            "celle": [
+                (prima_cella, Tema.TESTO),
+                (f"{vittorie} – {sconfitte}", Tema.TESTO),
+                ("Vinto" if vittorie >= 4 else "Perso", colore),
+                (metodo, Tema.TESTO_2),
+                premio(gemme, Tema.GEMMA),
+                premio(buste, Tema.BUSTA),
+                premio(pip, Tema.PIP),
+            ],
+        }
+
+    def aggiorna_ui(self, cascata=False, mantieni_selezione=False):
+        """Sincronizza tutti i widget della grafica con i dati calcolati dal Manager."""
+        m = self.manager
+        selezionato = self._evento_selezionato() if mantieni_selezione else None
+
+        self.risorse["oro"].imposta(m.spesa_tot_oro)
+        self.risorse["gemme"].imposta(m.saldo_gemme)
+        self.risorse["ingressi"].imposta(m.calcola_eventi_in_gemme())
+        self.risorse["buste"].imposta(m.tot_buste)
+        self.risorse["pip"].imposta(m.tot_pip)
+
+        wr, wr_ev = m.calcola_winrate(), m.calcola_winrate_eventi()
+        if m.eventi_tot == 0:
+            colore_wr = colore_ev = Tema.TESTO
+        else:
+            colore_wr = Tema.VERDE if wr >= 55 else (Tema.ORO if wr >= 52 else Tema.ROSSO)
+            colore_ev = Tema.VERDE if wr_ev >= 50 else Tema.ROSSO
+        self.scheda_wr.imposta(
+            self.scheda_wr.partite, wr, colore_wr,
+            f"{m.vittorie_tot}V – {m.sconfitte_tot}S", "obiettivo oltre 52%"
         )
-        btn_simula.pack(fill=tk.X, expand=True)
-
-        # ================= TABELLA STORICO RUN =================
-        storico_frame = tk.Frame(body, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1)
-        storico_frame.pack(fill=tk.BOTH, expand=True)
-
-        header_tabella = tk.Frame(storico_frame, bg=self.BG_CARD_ALT, padx=12, pady=8)
-        header_tabella.pack(fill=tk.X)
-
-        tk.Label(header_tabella, text="STORICO RUN REGISTRATE", bg=self.BG_CARD_ALT, fg=self.TEXT_PRIMARY, font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
-
-        tk.Button(
-            header_tabella, text="↻ Importa da Log MTGA", command=self._importa_log_manuale,
-            bg=self.BG_CARD, fg=self.ACCENT_GEM, relief="flat", font=("Segoe UI", 8, "bold"), padx=10, pady=2, cursor="hand2"
-        ).pack(side=tk.RIGHT, padx=(8, 0))
-
-        self.frame_azioni_riga = tk.Frame(header_tabella, bg=self.BG_CARD_ALT)
-
-        self.btn_modifica_riga = tk.Button(
-            self.frame_azioni_riga, text="Modifica", command=self._modifica_selezionato,
-            bg=self.ACCENT_BLUE, fg="white", relief="flat", font=("Segoe UI", 8, "bold"), padx=10, pady=2, cursor="hand2"
+        self.scheda_wr.imposta(
+            self.scheda_wr.eventi, wr_ev, colore_ev,
+            f"{m.eventi_vinti} su {m.eventi_tot}", "da 4 vittorie in su"
         )
-        self.btn_modifica_riga.pack(side=tk.LEFT, padx=(0, 6))
 
-        self.btn_elimina_riga = tk.Button(
-            self.frame_azioni_riga, text="Elimina", command=self._elimina_selezionato,
-            bg=self.ACCENT_RED, fg="white", relief="flat", font=("Segoe UI", 8, "bold"), padx=10, pady=2, cursor="hand2"
+        analisi = m.analisi_convenienza()
+        self.scheda_shop.imposta(analisi, {
+            "positivo": Tema.VERDE,
+            "leggero_negativo": Tema.PIP,
+            "negativo": Tema.ROSSO,
+            "neutro": Tema.ORO if m.eventi_tot > 0 else Tema.TESTO_2,
+        }[analisi["codice"]])
+
+        with _LOCK_DATI:
+            self.eventi = m.get_storico_eventi()
+        self.lbl_conteggio.configure(text=str(len(self.eventi)) if self.eventi else "")
+        self.tabella.imposta_righe(
+            [
+                self._riga_tabella(
+                    ev["data"], ev["vittorie"], ev["sconfitte"],
+                    "Oro (2.500)" if ev["metodo"] == "oro" else "Gemme (375)",
+                    *m.get_ricompensa_evento(ev["vittorie"])
+                ) for ev in self.eventi
+            ],
+            cascata=cascata,
+            selezionata=self._indice_evento(selezionato)
         )
-        self.btn_elimina_riga.pack(side=tk.LEFT)
-
-        colonne = ("data", "risultato", "esito", "pagamento", "gemme", "buste", "pip")
-        self.tree = ttk.Treeview(storico_frame, columns=colonne, show="headings", style="Dark.Treeview", selectmode="browse")
-        self._configura_tag_colori_tabella(self.tree)
-
-        self.tree.heading("data", text="Data")
-        self.tree.heading("risultato", text="Score")
-        self.tree.heading("esito", text="Esito Run")
-        self.tree.heading("pagamento", text="Ingresso")
-        self.tree.heading("gemme", text="Gemme Vinte")
-        self.tree.heading("buste", text="Buste")
-        self.tree.heading("pip", text="Play-In Pt")
-
-        for col in colonne:
-            self.tree.column(col, anchor="center", width=115)
-
-        self.tree.bind("<<TreeviewSelect>>", self._on_selezione_riga)
-
-        # Slider moderno Dark a destra
-        scrollbar = DarkScrollbar(
-            storico_frame, command=self.tree.yview, width=10,
-            track_color=self.BG_CARD, thumb_color="#353B48",
-            hover_color="#525B6E", active_color=self.ACCENT_GEM
-        )
-        self.tree.configure(yscrollcommand=scrollbar.set)
-
-        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y, padx=(0, 2), pady=2)
 
     # =========================================================================
     # GESTIONE LOG MTGA (AUTOMATICA E MANUALE)
     # =========================================================================
-    def _toggle_auto_log(self):
-        self.auto_log_attivo = not self.auto_log_attivo
-        if self.auto_log_attivo:
-            self.btn_auto_log.configure(text="● Auto-Log MTGA", bg="#064E3B", fg="#34D399")
+    def _imposta_auto_log(self, attivo):
+        self.auto_log_attivo = attivo
+        if self._timer_log:
+            self.root.after_cancel(self._timer_log)
+            self._timer_log = None
+        if attivo:
             self._ciclo_auto_log(prima_esecuzione=True)
-        else:
-            self.btn_auto_log.configure(text="○ Auto-Log OFF", bg=self.BG_CARD_ALT, fg=self.TEXT_MUTED)
 
     def _ciclo_auto_log(self, prima_esecuzione=False):
         """Controlla silenziosamente ogni 5 secondi se ci sono nuove run concluse nel log di MTGA."""
+        self._timer_log = None
         if not self.auto_log_attivo:
             return
-        risultato = self.manager.sincronizza_da_log_mtga(solo_nuove_modifiche=not prima_esecuzione)
+        self._leggi_log(solo_nuove=not prima_esecuzione, al_termine=self._fine_auto_log)
+        self._timer_log = self.root.after(5000, self._ciclo_auto_log)
+
+    def _fine_auto_log(self, risultato):
         if risultato["importati"] > 0:
-            self.aggiorna_ui()
-        self.root.after(5000, self._ciclo_auto_log)
+            self.avviso.mostra(risultato["messaggio"])
 
     def _importa_log_manuale(self):
-        risultato = self.manager.sincronizza_da_log_mtga(solo_nuove_modifiche=False)
-        if risultato["importati"] > 0:
-            self.aggiorna_ui()
-            self._mostra_popup_custom(self.root, "Log MTGA Sincronizzato", risultato["messaggio"], tipo="info")
-        elif risultato["stato"] in ("file_non_trovato", "log_disabilitati"):
-            self._mostra_popup_custom(self.root, "Configurazione Log MTGA", risultato["messaggio"], tipo="avviso")
+        if self._import_manuale_in_attesa:
+            return
+        self._import_manuale_in_attesa = True
+        self.btn_importa.configura(testo="Leggo il log…", attivo=False)
+        self._avvia_import_manuale()
+
+    def _avvia_import_manuale(self):
+        if not self._leggi_log(solo_nuove=False, al_termine=self._fine_import_manuale):
+            # È già in corso la lettura automatica: riprova appena finisce
+            self.root.after(100, self._avvia_import_manuale)
+
+    def _fine_import_manuale(self, risultato):
+        self._import_manuale_in_attesa = False
+        self.btn_importa.configura(testo="Importa da log", attivo=True)
+        if risultato["stato"] in ("file_non_trovato", "log_disabilitati"):
+            self._mostra_popup_custom(self.root, "Configurazione log MTGA", risultato["messaggio"], tipo="avviso")
+        elif risultato["stato"] == "errore":
+            self._mostra_popup_custom(self.root, "Log MTGA", risultato["messaggio"], tipo="errore")
+        elif risultato["importati"] > 0:
+            self.avviso.mostra(risultato["messaggio"])
         else:
-            self._mostra_popup_custom(self.root, "Log MTGA", risultato["messaggio"], tipo="info")
+            self.avviso.mostra("Nessuna nuova run conclusa nel log di MTGA", Tema.GEMMA)
+
+    def _leggi_log(self, solo_nuove, al_termine):
+        """Legge il log in un thread. Restituisce False se una lettura è già in corso."""
+        if self._lettura_in_corso:
+            return False
+        self._lettura_in_corso = True
+
+        def finito(risultato, errore):
+            self._lettura_in_corso = False
+            if errore is not None:
+                risultato = {
+                    "stato": "errore", "importati": 0,
+                    "messaggio": f"Impossibile importare dal log di MTGA:\n{errore}"
+                }
+            if risultato["importati"] > 0:
+                self.manager._ricarica_vista_attiva()
+                self.aggiorna_ui(mantieni_selezione=True)
+            al_termine(risultato)
+
+        # Thread non daemon: se chiudi l'app durante un import, la scrittura viene completata
+        ui.esegui_in_background(
+            self.root,
+            lambda: self.lettore_log.sincronizza_da_log_mtga(solo_nuove_modifiche=solo_nuove),
+            finito, daemon=False
+        )
+        return True
 
     # =========================================================================
-    # AZIONI TABELLA & UI
+    # AZIONI SULLO STORICO
     # =========================================================================
-    def _on_selezione_riga(self, _event):
-        if self.tree.selection():
-            self.frame_azioni_riga.pack(side=tk.RIGHT)
-        else:
-            self.frame_azioni_riga.pack_forget()
+    def _evento_selezionato(self):
+        i = self.tabella.selezionata
+        return self.eventi[i] if i is not None and i < len(self.eventi) else None
+
+    def _indice_evento(self, evento):
+        if evento is None:
+            return None
+        return next(
+            (i for i, e in enumerate(self.eventi) if (e["file"], e["indice"]) == (evento["file"], evento["indice"])),
+            None
+        )
+
+    def _su_selezione(self, indice):
+        if indice is None:
+            self.azioni_riga.pack_forget()
+        elif not self.azioni_riga.winfo_manager():
+            self.azioni_riga.pack(side=tk.RIGHT)
+            self.btn_modifica.appari()
+            self.btn_elimina.appari()
 
     def _modifica_selezionato(self):
-        selezione = self.tree.selection()
-        if not selezione:
-            return
-        evento_dati = self.mappa_eventi_tabella.get(selezione[0])
-        if evento_dati:
-            self._apri_dialog_evento(evento_da_modificare=evento_dati)
+        evento = self._evento_selezionato()
+        if evento:
+            self._apri_dialog_evento(evento_da_modificare=evento)
 
     def _elimina_selezionato(self):
-        selezione = self.tree.selection()
-        if not selezione:
+        evento = self._evento_selezionato()
+        if not evento:
             return
-        evento_dati = self.mappa_eventi_tabella.get(selezione[0])
-        if not evento_dati:
-            return
-
         conferma = self._mostra_popup_custom(
-            self.root,
-            "Elimina Evento",
-            f"Vuoi eliminare definitivamente l'evento del {evento_dati['data']} ({evento_dati['vittorie']}V - {evento_dati['sconfitte']}S)?",
-            tipo="errore",
-            chiedi_conferma=True
+            self.root, "Elimina evento",
+            f"Vuoi eliminare definitivamente l'evento del {evento['data']} "
+            f"({evento['vittorie']}V – {evento['sconfitte']}S)?",
+            tipo="errore", chiedi_conferma=True, testo_conferma="Elimina"
         )
         if conferma:
-            self.manager.elimina_evento(evento_dati["file"], evento_dati["indice"])
+            with _LOCK_DATI:
+                self.manager.elimina_evento(evento["file"], evento["indice"])
             self.aggiorna_ui()
-
-    def _imposta_mese(self):
-        self.manager.carica_mese_corrente()
-        self.btn_mese.configure(bg=self.ACCENT_BLUE, fg="white")
-        self.btn_lifetime.configure(bg=self.BG_CARD_ALT, fg=self.TEXT_SECONDARY)
-        self.aggiorna_ui()
-
-    def _imposta_lifetime(self):
-        self.manager.carica_lifetime()
-        self.btn_lifetime.configure(bg=self.ACCENT_BLUE, fg="white")
-        self.btn_mese.configure(bg=self.BG_CARD_ALT, fg=self.TEXT_SECONDARY)
-        self.aggiorna_ui()
-
-    @staticmethod
-    def _tag_colore_vittorie(vittorie):
-        if vittorie >= 6:
-            return ("run_trofeo",)
-        elif vittorie >= 4:
-            return ("run_vinta",)
-        return ("run_persa",)
-
-    def aggiorna_ui(self):
-        """Sincronizza tutti i widget della grafica con i dati calcolati dal Manager."""
-        self.frame_azioni_riga.pack_forget()
-        self.mappa_eventi_tabella.clear()
-
-        self.lbl_oro.configure(text=f"{self.manager.spesa_tot_oro:,}".replace(",", "."))
-        self.lbl_gemme.configure(text=str(self.manager.saldo_gemme))
-        self.lbl_ingressi.configure(text=str(self.manager.calcola_eventi_in_gemme()))
-        self.lbl_buste.configure(text=str(self.manager.tot_buste))
-        self.lbl_pip.configure(text=str(self.manager.tot_pip))
-
-        wr = self.manager.calcola_winrate()
-        self.lbl_winrate.configure(text=f"{wr}%")
-        if self.manager.eventi_tot == 0:
-            self.lbl_winrate.configure(fg=self.TEXT_PRIMARY)
-        elif wr >= 55.0:
-            self.lbl_winrate.configure(fg=self.ACCENT_GREEN)
-        elif wr >= 52.0:
-            self.lbl_winrate.configure(fg=self.ACCENT_GOLD)
-        else:
-            self.lbl_winrate.configure(fg=self.ACCENT_RED)
-
-        tot_partite = self.manager.vittorie_tot + self.manager.sconfitte_tot
-        self.lbl_record.configure(
-            text=f"{self.manager.vittorie_tot}V - {self.manager.sconfitte_tot}S ({tot_partite} partite)"
-        )
-
-        wr_ev = self.manager.calcola_winrate_eventi()
-        eventi_persi = self.manager.eventi_tot - self.manager.eventi_vinti
-        self.lbl_winrate_eventi.configure(text=f"{wr_ev}%")
-        if self.manager.eventi_tot == 0:
-            self.lbl_winrate_eventi.configure(fg=self.TEXT_PRIMARY)
-        elif wr_ev >= 50.0:
-            self.lbl_winrate_eventi.configure(fg=self.ACCENT_GREEN)
-        else:
-            self.lbl_winrate_eventi.configure(fg=self.ACCENT_RED)
-
-        self.lbl_record_eventi.configure(
-            text=f"{self.manager.eventi_vinti} vinti - {eventi_persi} persi ({self.manager.eventi_tot} tot)"
-        )
-
-        analisi = self.manager.analisi_convenienza()
-        colori_stato = {
-            "positivo": self.ACCENT_GREEN,
-            "leggero_negativo": self.ACCENT_PIP,
-            "negativo": self.ACCENT_RED,
-            "neutro": self.ACCENT_GOLD if self.manager.eventi_tot > 0 else self.TEXT_PRIMARY
-        }
-        self.lbl_verdetto.configure(text=analisi["stato"], fg=colori_stato[analisi["codice"]])
-
-        diff = analisi["differenza"]
-        segno = "+" if diff > 0 else ""
-        self.lbl_dettaglio_shop.configure(
-            text=f"Buste Eventi: {analisi['buste_vinte']} ({segno}{diff} vs shop)  |  Shop equiv.: {analisi['buste_shop']} buste + {analisi['golden_pack_shop']} Golden Pack"
-        )
-
-        for row in self.tree.get_children():
-            self.tree.delete(row)
-
-        for ev in self.manager.get_storico_eventi():
-            gemme_vinte, buste_vinte, pip_vinti = self.manager.get_ricompensa_evento(ev["vittorie"])
-            score_str = f"{ev['vittorie']} - {ev['sconfitte']}"
-            esito_str = "Vinto (≥4V)" if ev["vittorie"] >= 4 else "Perso (<4V)"
-            metodo_str = "Oro (2.500)" if ev["metodo"] == "oro" else "Gemme (375)"
-            row_id = self.tree.insert(
-                "", tk.END,
-                values=(ev["data"], score_str, esito_str, metodo_str, f"+{gemme_vinte}", f"+{buste_vinte}", f"+{pip_vinti}"),
-                tags=self._tag_colore_vittorie(ev["vittorie"])
-            )
-            self.mappa_eventi_tabella[row_id] = ev
+            self.avviso.mostra("Evento eliminato", Tema.ROSSO)
 
     # =========================================================================
-    # FINESTRE MODALI (CENTRATE SULLA FINESTRA PRINCIPALE)
+    # FINESTRE
     # =========================================================================
-    def _apri_dialog_simulazione(self):
-        """Finestra di simulazione Monte Carlo centrata sulla finestra principale."""
-        sim_win = tk.Toplevel(self.root)
-        sim_win.title("Simulatore Run Standard Event BO1")
-        sim_win.geometry("820x590")
-        sim_win.minsize(740, 520)
-        sim_win.configure(bg=self.BG_MAIN)
-        sim_win.transient(self.root)
-        self._colora_barra_titolo(sim_win, self.BG_HEADER)
+    def _mostra_popup_custom(self, parent, titolo, messaggio, tipo="info", chiedi_conferma=False, testo_conferma="Conferma"):
+        """Messaggio centrato sulla finestra genitore. Restituisce True se confermato."""
+        risposta = {"valore": False}
+        popup = ui.Finestra(parent, self.anim, titolo, sfondo=Tema.SCHEDA)
+        popup.resizable(False, False)
 
-        top_bar = tk.Frame(sim_win, bg=self.BG_HEADER, highlightbackground=self.BORDER, highlightthickness=1, padx=16, pady=12)
-        top_bar.pack(fill=tk.X)
-
+        corpo = tk.Frame(popup, bg=Tema.SCHEDA, padx=px(24), pady=px(20))
+        corpo.pack(fill=tk.BOTH, expand=True)
+        colore = {"errore": Tema.ROSSO, "avviso": Tema.ORO}.get(tipo, Tema.GEMMA)
+        tk.Label(corpo, text=titolo, bg=Tema.SCHEDA, fg=colore, font=font(16, True), padx=0).pack(anchor="w")
         tk.Label(
-            top_bar, text="SIMULATORE EVENTI BO1 (reinvestimento gemme automatico)",
-            bg=self.BG_HEADER, fg=self.TEXT_PRIMARY, font=("Segoe UI", 12, "bold")
-        ).pack(anchor="w", pady=(0, 8))
+            corpo, text=messaggio, bg=Tema.SCHEDA, fg=Tema.TESTO, font=font(13),
+            justify="left", wraplength=px(400), padx=0
+        ).pack(anchor="w", pady=(px(8), px(20)))
 
-        controls = tk.Frame(top_bar, bg=self.BG_HEADER)
-        controls.pack(fill=tk.X)
+        def rispondi(valore):
+            if not popup.in_chiusura:
+                risposta["valore"] = valore
+                popup.chiudi()
 
-        var_modalita_sim = tk.StringVar(value="oro")
-        var_quantita = tk.StringVar(value="45000")
-
-        def aggiorna_default_input():
-            if var_modalita_sim.get() == "oro":
-                var_quantita.set("45000")
-            else:
-                var_quantita.set("20")
-            entry_qta.focus_set()
-            entry_qta.select_range(0, tk.END)
-
-        tk.Radiobutton(
-            controls, text="Oro Iniziale:", variable=var_modalita_sim, value="oro",
-            command=aggiorna_default_input,
-            bg=self.BG_HEADER, fg=self.ACCENT_GOLD, selectcolor=self.BG_CARD_ALT, activebackground=self.BG_HEADER,
-            font=("Segoe UI", 9, "bold")
-        ).pack(side=tk.LEFT)
-
-        tk.Radiobutton(
-            controls, text="N° Eventi:", variable=var_modalita_sim, value="eventi",
-            command=aggiorna_default_input,
-            bg=self.BG_HEADER, fg=self.ACCENT_GEM, selectcolor=self.BG_CARD_ALT, activebackground=self.BG_HEADER,
-            font=("Segoe UI", 9, "bold")
-        ).pack(side=tk.LEFT, padx=(6, 6))
-
-        entry_qta = tk.Entry(
-            controls, textvariable=var_quantita, width=9, font=("Segoe UI", 11, "bold"), justify="center",
-            bg=self.BG_CARD_ALT, fg=self.TEXT_PRIMARY, insertbackground=self.TEXT_PRIMARY,
-            relief="flat", highlightbackground=self.BORDER, highlightcolor=self.ACCENT_BLUE, highlightthickness=1
+        fila = tk.Frame(corpo, bg=Tema.SCHEDA)
+        fila.pack(anchor="e")
+        if chiedi_conferma:
+            ui.Bottone(
+                fila, self.anim, "Annulla", lambda: rispondi(False), sfondo=Tema.SCHEDA
+            ).pack(side=tk.LEFT, padx=(0, px(8)))
+        btn_ok = ui.Bottone(
+            fila, self.anim, testo_conferma if chiedi_conferma else "OK", lambda: rispondi(True),
+            stile="pericolo" if chiedi_conferma and tipo == "errore" else "primario", sfondo=Tema.SCHEDA
         )
-        entry_qta.pack(side=tk.LEFT, padx=(2, 18), ipady=3)
+        btn_ok.pack(side=tk.LEFT)
 
-        wr_iniziale = self.manager.calcola_winrate() if self.manager.eventi_tot > 0 else 55.0
-        tk.Label(controls, text="Win Rate Partite (%):", bg=self.BG_HEADER, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
-        var_wr = tk.StringVar(value=str(wr_iniziale))
-        entry_wr = tk.Entry(
-            controls, textvariable=var_wr, width=7, font=("Segoe UI", 11, "bold"), justify="center",
-            bg=self.BG_CARD_ALT, fg=self.TEXT_PRIMARY, insertbackground=self.TEXT_PRIMARY,
-            relief="flat", highlightbackground=self.BORDER, highlightcolor=self.ACCENT_BLUE, highlightthickness=1
-        )
-        entry_wr.pack(side=tk.LEFT, padx=(6, 16), ipady=3)
-
-        body = tk.Frame(sim_win, bg=self.BG_MAIN, padx=16, pady=12)
-        body.pack(fill=tk.BOTH, expand=True)
-
-        summary_card = tk.Frame(body, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1, padx=14, pady=12)
-        summary_card.pack(fill=tk.X, pady=(0, 12))
-
-        lbl_sim_risorse = tk.Label(
-            summary_card,
-            text="Buste: 0   |   Gemme rimaste: 0 (0 ingressi)   |   Play-In Pt: 0   |   Oro speso: 0",
-            bg=self.BG_CARD, fg=self.TEXT_PRIMARY, font=("Segoe UI", 10, "bold")
-        )
-        lbl_sim_risorse.pack(anchor="w")
-
-        lbl_sim_wr = tk.Label(
-            summary_card,
-            text="Run giocate: 0 (0 con Oro / 0 con Gemme)  •  Win Rate: 0.0% partite  •  0.0% eventi vinti",
-            bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9)
-        )
-        lbl_sim_wr.pack(anchor="w", pady=(4, 6))
-
-        lbl_sim_shop = tk.Label(
-            summary_card,
-            text="Inserisci l'Oro iniziale (es. 45000) o il N° di eventi e premi 'SIMULA'.",
-            bg=self.BG_CARD, fg=self.ACCENT_BLUE, font=("Segoe UI", 10, "bold")
-        )
-        lbl_sim_shop.pack(anchor="w")
-
-        lbl_sim_media = tk.Label(
-            summary_card,
-            text="Media su 500 simulazioni: —",
-            bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9, "bold")
-        )
-        lbl_sim_media.pack(anchor="w", pady=(4, 0))
-
-        table_frame = tk.Frame(body, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1)
-        table_frame.pack(fill=tk.BOTH, expand=True)
-
-        cols = ("run", "score", "esito", "ingresso", "gemme", "buste", "pip")
-        tree_sim = ttk.Treeview(table_frame, columns=cols, show="headings", style="Dark.Treeview")
-        self._configura_tag_colori_tabella(tree_sim)
-
-        tree_sim.heading("run", text="Run #")
-        tree_sim.heading("score", text="Risultato")
-        tree_sim.heading("esito", text="Esito")
-        tree_sim.heading("ingresso", text="Ingresso")
-        tree_sim.heading("gemme", text="Gemme Vinte")
-        tree_sim.heading("buste", text="Buste")
-        tree_sim.heading("pip", text="Play-In Pt")
-
-        for c in cols:
-            tree_sim.column(c, anchor="center", width=100)
-
-        sb = DarkScrollbar(
-            table_frame, command=tree_sim.yview, width=10,
-            track_color=self.BG_CARD, thumb_color="#353B48",
-            hover_color="#525B6E", active_color=self.ACCENT_GEM
-        )
-        tree_sim.configure(yscrollcommand=sb.set)
-        tree_sim.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        sb.pack(side=tk.RIGHT, fill=tk.Y, padx=(0, 2), pady=2)
-
-        def esegui_simulazione(_event=None):
-            mod = var_modalita_sim.get()
-            try:
-                qta = int(var_quantita.get().strip().replace(".", "").replace(",", ""))
-                wr_input = float(var_wr.get().strip().replace(",", "."))
-            except ValueError:
-                self._mostra_popup_custom(sim_win, "Valori non validi", "Inserisci un numero intero valido e una percentuale.", tipo="errore")
-                return
-
-            if not (0.0 <= wr_input <= 100.0):
-                self._mostra_popup_custom(sim_win, "Win Rate non valido", "Il Win Rate deve essere compreso tra 0% e 100%.", tipo="avviso")
-                return
-
-            if mod == "oro":
-                if not (2500 <= qta <= 2000000):
-                    self._mostra_popup_custom(sim_win, "Oro fuori intervallo", "Inserisci un budget iniziale compreso tra 2.500 e 2.000.000 Oro.", tipo="avviso")
-                    return
-                res = self.manager.simula_eventi(wr_input, oro_iniziale=qta, cicli_media=500)
-            else:
-                if not (1 <= qta <= 5000):
-                    self._mostra_popup_custom(sim_win, "Eventi fuori intervallo", "Inserisci un numero di eventi compreso tra 1 e 5.000.", tipo="avviso")
-                    return
-                res = self.manager.simula_eventi(wr_input, num_eventi=qta, cicli_media=500)
-
-            oro_speso_str = f"{res['oro_speso']:,}".replace(",", ".")
-            oro_resto_txt = f" (resto: {res['oro_rimanente']:,})".replace(",", ".") if mod == "oro" and res["oro_rimanente"] > 0 else ""
-
-            lbl_sim_risorse.configure(
-                text=f"Buste: {res['tot_buste']}   |   Gemme rimaste: {res['saldo_gemme']} ({res['ingressi_extra']} ingressi)   |   Play-In Pt: {res['tot_pip']}   |   Oro speso: {oro_speso_str}{oro_resto_txt}"
-            )
-
-            lbl_sim_wr.configure(
-                text=f"Run totali: {res['num_eventi']} ({res['ingressi_oro']} Oro + {res['ingressi_gemme']} Gemme)  •  Partite: {res['wr_reale_partite']}% ({res['vittorie_partite']}V-{res['sconfitte_partite']}S)  •  Eventi vinti: {res['wr_eventi']}% ({res['eventi_vinti']}/{res['num_eventi']})"
-            )
-
-            diff = res["differenza_buste"]
-            segno_diff = "+" if diff > 0 else ""
-            testo_shop = f"Paragone Shop (questa run): {res['tot_buste']} buste vs {res['buste_shop']} buste shop + {res['golden_pack_shop']} Golden Pack ({segno_diff}{diff} buste)"
-
-            if diff > 0 or (diff == 0 and res["ingressi_extra"] > 0):
-                colore_verdetto = self.ACCENT_GREEN
-            elif diff == 0:
-                colore_verdetto = self.ACCENT_GOLD
-            else:
-                colore_verdetto = self.ACCENT_RED
-
-            lbl_sim_shop.configure(text=testo_shop, fg=colore_verdetto)
-
-            m_diff = res["media_diff_buste"]
-            segno_media = "+" if m_diff > 0 else ""
-            colore_media = self.ACCENT_GREEN if m_diff > 0 else (self.ACCENT_GOLD if m_diff == 0 else self.ACCENT_RED)
-            lbl_sim_media.configure(
-                text=f"Media su {res['media_cicli']} simulazioni: {segno_media}{m_diff} buste vs shop  ({res['media_buste']} buste tot  •  ~{res['media_run']} run  •  ~{res['media_pip']} PIP  •  ~{res['media_gemme_rimaste']} gemme)",
-                fg=colore_media
-            )
-
-            for r in tree_sim.get_children():
-                tree_sim.delete(r)
-
-            for run in res["storico"]:
-                tree_sim.insert(
-                    "", tk.END,
-                    values=(
-                        f"#{run['numero']}",
-                        f"{run['vittorie']} - {run['sconfitte']}",
-                        run["esito"],
-                        run["metodo"],
-                        f"+{run['gemme']}",
-                        f"+{run['buste']}",
-                        f"+{run['pip']}"
-                    ),
-                    tags=self._tag_colore_vittorie(run["vittorie"])
-                )
-
-        btn_run = tk.Button(
-            controls, text="SIMULA", command=esegui_simulazione,
-            bg=self.ACCENT_GREEN, fg="#0F172A", relief="flat", font=("Segoe UI", 9, "bold"), padx=18, pady=4, cursor="hand2"
-        )
-        btn_run.pack(side=tk.RIGHT)
-
-        sim_win.bind("<Return>", esegui_simulazione)
-        sim_win.bind("<Escape>", lambda _e: sim_win.destroy())
-        self._centra_finestra(sim_win, self.root)
-        entry_qta.focus_set()
-        entry_qta.select_range(0, tk.END)
+        popup.bind("<Return>", lambda _e: rispondi(True))
+        popup.apri(btn_ok)
+        parent.wait_window(popup)
+        return risposta["valore"]
 
     def _apri_dialog_evento(self, evento_da_modificare=None):
-        """Finestra modale rapida centrata sulla finestra principale."""
+        """Registra o modifica una run: si sceglie con un click oppure con i tasti numerici e Tab."""
         is_modifica = evento_da_modificare is not None
-
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Modifica Evento BO1" if is_modifica else "Nuovo Evento BO1")
-        dialog.geometry("340x295")
-        dialog.configure(bg=self.BG_CARD)
+        titolo = "Modifica evento" if is_modifica else "Nuovo evento"
+        dialog = ui.Finestra(self.root, self.anim, titolo, sfondo=Tema.SCHEDA)
         dialog.resizable(False, False)
-        dialog.transient(self.root)
-        dialog.grab_set()
-        self._colora_barra_titolo(dialog, self.BG_CARD)
+        corpo = tk.Frame(dialog, bg=Tema.SCHEDA, padx=px(26), pady=px(22))
+        corpo.pack(fill=tk.BOTH, expand=True)
 
-        titolo_dialog = "MODIFICA RISULTATO EVENTO" if is_modifica else "REGISTRA RISULTATO EVENTO"
-        tk.Label(dialog, text=titolo_dialog, bg=self.BG_CARD, fg=self.TEXT_PRIMARY, font=("Segoe UI", 11, "bold")).pack(pady=(16, 12))
+        def etichetta(testo, sopra=0):
+            tk.Label(
+                corpo, text=testo, bg=Tema.SCHEDA, fg=Tema.TESTO_2, font=font(13), padx=0
+            ).pack(anchor="w", pady=(px(sopra), px(6)))
 
-        score_frame = tk.Frame(dialog, bg=self.BG_CARD)
-        score_frame.pack(pady=6)
+        tk.Label(corpo, text=titolo, bg=Tema.SCHEDA, fg=Tema.TESTO, font=font(18, True), padx=0).pack(
+            anchor="w", pady=(0, px(16)))
 
-        tk.Label(score_frame, text="Vittorie (0-7)", bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9)).grid(row=0, column=0, padx=12)
-        tk.Label(score_frame, text="Sconfitte (0-3)", bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9)).grid(row=0, column=1, padx=12)
+        def sconfitte_impossibili(v):
+            # Un evento finisce a 7 vittorie (0-2 sconfitte) oppure a 3 sconfitte
+            return () if v is None else ((3,) if v == 7 else (0, 1, 2))
 
-        var_v = tk.StringVar(value=str(evento_da_modificare["vittorie"]) if is_modifica else "")
-        var_s = tk.StringVar(value=str(evento_da_modificare["sconfitte"]) if is_modifica else "")
+        def cambia_vittorie(v):
+            s = sel_s.valore
+            if v < 7:
+                s = 3
+            elif s == 3:
+                s = None
+            sel_s.imposta(s, disabilitate=sconfitte_impossibili(v))
+            aggiorna_premio()
 
-        entry_v = tk.Entry(
-            score_frame, textvariable=var_v, width=6, font=("Segoe UI", 14, "bold"), justify="center",
-            bg=self.BG_CARD_ALT, fg=self.TEXT_PRIMARY, insertbackground=self.TEXT_PRIMARY,
-            relief="flat", highlightbackground=self.BORDER, highlightcolor=self.ACCENT_BLUE, highlightthickness=1
+        def cambia_sconfitte(s):
+            if s < 3 and sel_v.valore is None:
+                sel_v.imposta(7)
+                sel_s.imposta(s, disabilitate=sconfitte_impossibili(7))
+            aggiorna_premio()
+
+        v0 = evento_da_modificare["vittorie"] if is_modifica else None
+        s0 = evento_da_modificare["sconfitte"] if is_modifica else None
+        etichetta("Vittorie")
+        sel_v = ui.Segmento(
+            corpo, self.anim, [(i, str(i)) for i in range(8)], v0, cambia_vittorie,
+            sfondo=Tema.SCHEDA, larghezza=44, altezza=44, dim=16, cifre=True,
+            colori={i: Tema.ORO if i >= 6 else (Tema.VERDE if i >= 4 else Tema.ROSSO) for i in range(8)}
         )
-        entry_v.grid(row=1, column=0, padx=12, pady=6, ipady=4)
-
-        entry_s = tk.Entry(
-            score_frame, textvariable=var_s, width=6, font=("Segoe UI", 14, "bold"), justify="center",
-            bg=self.BG_CARD_ALT, fg=self.TEXT_PRIMARY, insertbackground=self.TEXT_PRIMARY,
-            relief="flat", highlightbackground=self.BORDER, highlightcolor=self.ACCENT_BLUE, highlightthickness=1
+        sel_v.pack(anchor="w")
+        etichetta("Sconfitte", 14)
+        sel_s = ui.Segmento(
+            corpo, self.anim, [(i, str(i)) for i in range(4)], s0, cambia_sconfitte,
+            sfondo=Tema.SCHEDA, larghezza=44, altezza=44, dim=16, cifre=True
         )
-        entry_s.grid(row=1, column=1, padx=12, pady=6, ipady=4)
-
-        tk.Label(dialog, text="Metodo di pagamento ingresso:", bg=self.BG_CARD, fg=self.TEXT_SECONDARY, font=("Segoe UI", 9)).pack(pady=(12, 4))
+        sel_s.imposta(s0, disabilitate=sconfitte_impossibili(v0))
+        sel_s.pack(anchor="w")
 
         if is_modifica:
             metodo_default = evento_da_modificare["metodo"]
         else:
             metodo_default = "gemme" if self.manager.saldo_gemme >= self.manager.costo_gemme else "oro"
+        etichetta("Ingresso pagato con", 14)
+        sel_metodo = ui.Segmento(
+            corpo, self.anim, [("oro", "Oro (2.500)"), ("gemme", "Gemme (375)")], metodo_default,
+            sfondo=Tema.SCHEDA, larghezza=130, colori={"oro": Tema.ORO, "gemme": Tema.GEMMA}
+        )
+        sel_metodo.pack(anchor="w")
 
-        var_metodo = tk.StringVar(value=metodo_default)
-        radio_frame = tk.Frame(dialog, bg=self.BG_CARD)
-        radio_frame.pack()
+        lbl_premio = tk.Label(corpo, bg=Tema.SCHEDA, font=font(13), padx=0)
+        lbl_premio.pack(anchor="w", pady=(px(18), px(18)))
 
-        tk.Radiobutton(
-            radio_frame, text="Oro (2.500)", variable=var_metodo, value="oro",
-            bg=self.BG_CARD, fg=self.ACCENT_GOLD, selectcolor=self.BG_CARD_ALT, activebackground=self.BG_CARD, font=("Segoe UI", 10, "bold")
-        ).pack(side=tk.LEFT, padx=10)
-
-        tk.Radiobutton(
-            radio_frame, text="Gemme (375)", variable=var_metodo, value="gemme",
-            bg=self.BG_CARD, fg=self.ACCENT_GEM, selectcolor=self.BG_CARD_ALT, activebackground=self.BG_CARD, font=("Segoe UI", 10, "bold")
-        ).pack(side=tk.LEFT, padx=10)
+        def aggiorna_premio():
+            if sel_v.valore is None:
+                lbl_premio.configure(text="Scegli il risultato per vedere il premio.", fg=Tema.TESTO_3)
+                return
+            gemme, buste, pip = self.manager.get_ricompensa_evento(sel_v.valore)
+            parti = [f"{gemme} gemme"]
+            if buste:
+                parti.append("1 busta" if buste == 1 else f"{buste} buste")
+            if pip:
+                parti.append(f"{pip} Play-In Point")
+            lbl_premio.configure(text="Premio: " + ", ".join(parti), fg=Tema.TESTO)
 
         def salva(_event=None):
-            try:
-                v = int(var_v.get().strip())
-                s = int(var_s.get().strip())
-            except ValueError:
-                self._mostra_popup_custom(
-                    dialog, "Dati mancanti",
-                    "Inserisci numeri validi per Vittorie e Sconfitte.",
-                    tipo="errore"
-                )
+            if dialog.in_chiusura:
                 return
-
-            if not (0 <= v <= 7 and 0 <= s <= 3) or (v == 7 and s == 3) or (v < 7 and s < 3):
+            v, s, metodo = sel_v.valore, sel_s.valore, sel_metodo.valore
+            if v is None or s is None:
                 self._mostra_popup_custom(
-                    dialog, "Score non valido",
-                    "Un evento BO1 concluso deve avere 7 vittorie (con 0-2 sconfitte) oppure 3 sconfitte (con 0-6 vittorie).",
-                    tipo="avviso"
-                )
+                    dialog, "Risultato incompleto", "Scegli sia le vittorie sia le sconfitte.", tipo="avviso")
                 return
-
-            metodo = var_metodo.get()
             if not is_modifica and metodo == "gemme" and self.manager.saldo_gemme < self.manager.costo_gemme:
-                procedi = self._mostra_popup_custom(
+                if not self._mostra_popup_custom(
                     dialog, "Saldo gemme insufficiente",
-                    f"Hai solo {self.manager.saldo_gemme} gemme vinte dagli eventi (servono 375).\nVuoi registrare comunque l'evento?",
-                    tipo="avviso",
-                    chiedi_conferma=True
-                )
-                if not procedi:
+                    f"Hai solo {self.manager.saldo_gemme} gemme vinte dagli eventi (servono 375).\n"
+                    "Vuoi registrare comunque l'evento?",
+                    tipo="avviso", chiedi_conferma=True, testo_conferma="Registra"
+                ):
                     return
 
-            if is_modifica:
-                self.manager.modifica_evento(
-                    evento_da_modificare["file"], evento_da_modificare["indice"], v, s, metodo
-                )
-            else:
-                self.manager.aggiungi_evento(v, s, metodo)
-                if self.manager.modalita == "lifetime":
-                    self.manager.carica_lifetime()
-
+            with _LOCK_DATI:
+                if is_modifica:
+                    self.manager.modifica_evento(
+                        evento_da_modificare["file"], evento_da_modificare["indice"], v, s, metodo)
+                else:
+                    self.manager.aggiungi_evento(v, s, metodo)
             self.aggiorna_ui()
-            dialog.destroy()
+            indice = self._indice_evento(evento_da_modificare) if is_modifica else 0
+            if indice is not None and self.eventi:
+                self.tabella.evidenzia(indice)
+            self.avviso.mostra("Modifiche salvate" if is_modifica else "Evento salvato")
+            dialog.chiudi()
 
+        fila = tk.Frame(corpo, bg=Tema.SCHEDA)
+        fila.pack(fill=tk.X)
+        ui.Bottone(
+            fila, self.anim, "Salva modifiche" if is_modifica else "Salva evento", salva,
+            stile="primario", sfondo=Tema.SCHEDA
+        ).pack(side=tk.RIGHT)
+        ui.Bottone(fila, self.anim, "Annulla", dialog.chiudi, sfondo=Tema.SCHEDA).pack(side=tk.RIGHT, padx=px(8))
+
+        aggiorna_premio()
         dialog.bind("<Return>", salva)
-        dialog.bind("<Escape>", lambda _e: dialog.destroy())
+        dialog.apri(sel_v)
 
-        testo_btn = "SALVA MODIFICHE" if is_modifica else "SALVA EVENTO"
-        tk.Button(
-            dialog, text=testo_btn, command=salva,
-            bg=self.ACCENT_GREEN, fg="#0F172A", relief="flat", font=("Segoe UI", 10, "bold"), padx=20, pady=8, cursor="hand2"
-        ).pack(pady=18)
+    def _apri_dialog_simulazione(self):
+        """Simulatore Monte Carlo con reinvestimento automatico delle gemme."""
+        sim = ui.Finestra(self.root, self.anim, "Simulatore Standard Event BO1", modale=False)
+        sim.minsize(px(800), px(560))
+        corpo = tk.Frame(sim, bg=Tema.SFONDO, padx=px(20), pady=px(18))
+        corpo.pack(fill=tk.BOTH, expand=True)
 
-        self._centra_finestra(dialog, self.root)
-        entry_v.focus_set()
+        comandi = tk.Frame(corpo, bg=Tema.SFONDO)
+        comandi.pack(fill=tk.X, pady=(0, px(14)))
+        var_quantita = tk.StringVar(sim, value="45000")
+        wr_iniziale = self.manager.calcola_winrate() if self.manager.eventi_tot > 0 else 55.0
+        var_wr = tk.StringVar(sim, value=str(wr_iniziale))
 
-    def _colora_barra_titolo(self, finestra, hex_color="#181A1F"):
-        """Colora la barra del titolo di Windows (funziona su Windows 10/11 senza librerie esterne)."""
-        try:
-            finestra.update()
-            hwnd = ctypes.windll.user32.GetParent(finestra.winfo_id())
-            if hwnd == 0:
-                hwnd = finestra.winfo_id()
+        def cambia_modo(modo):
+            var_quantita.set("45000" if modo == "oro" else "20")
+            campo_qta.seleziona()
 
-            dark_mode = ctypes.c_int(1)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                hwnd, 20, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode)
-            )
+        sel_modo = ui.Segmento(
+            comandi, self.anim, [("oro", "Oro iniziale"), ("eventi", "N° eventi")], "oro", cambia_modo,
+            larghezza=104, colori={"oro": Tema.ORO, "eventi": Tema.GEMMA}
+        )
+        sel_modo.pack(side=tk.LEFT)
+        campo_qta = ui.Campo(comandi, self.anim, var_quantita, 104, Tema.SFONDO)
+        campo_qta.pack(side=tk.LEFT, padx=(px(10), px(24)))
+        tk.Label(
+            comandi, text="Win rate partite (%)", bg=Tema.SFONDO, fg=Tema.TESTO_2, font=font(13)
+        ).pack(side=tk.LEFT, padx=(0, px(8)))
+        ui.Campo(comandi, self.anim, var_wr, 76, Tema.SFONDO).pack(side=tk.LEFT)
 
-            r = int(hex_color[1:3], 16)
-            g = int(hex_color[3:5], 16)
-            b = int(hex_color[5:7], 16)
-            bgr_color = ctypes.c_int((b << 16) | (g << 8) | r)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(
-                hwnd, 35, ctypes.byref(bgr_color), ctypes.sizeof(bgr_color)
-            )
-        except Exception:
-            pass
+        fila = tk.Frame(corpo, bg=Tema.SFONDO)
+        fila.pack(fill=tk.X, pady=(0, px(10)))
+        riquadri = self._crea_riquadri(fila, (
+            ("buste", "buste", "Buste", Tema.BUSTA),
+            ("gemme", "gemme", "Gemme rimaste", Tema.GEMMA),
+            ("pip", "pip", "Play-In Point", Tema.PIP),
+            ("oro", "oro", "Oro speso", Tema.ORO),
+        ))
+
+        riepilogo = ui.Scheda(corpo, self.anim, height=px(98))
+        riepilogo.pack(fill=tk.X, pady=(0, px(10)))
+        riga_shop = riepilogo.create_text(
+            px(18), px(24), anchor="w", font=font(14, True), fill=Tema.TESTO,
+            text="Scegli oro o numero di eventi, poi premi Simula."
+        )
+        riga_media = riepilogo.create_text(
+            px(18), px(50), anchor="w", font=font(13), fill=Tema.TESTO_2,
+            text="Il risultato è confrontato con la media di 500 simulazioni."
+        )
+        riga_run = riepilogo.create_text(
+            px(18), px(74), anchor="w", font=font(13), fill=Tema.TESTO_2,
+            text="Le gemme vinte vengono reinvestite in nuovi ingressi."
+        )
+
+        scheda = ui.Scheda(corpo, self.anim)
+        scheda.pack(fill=tk.BOTH, expand=True)
+        tabella = ui.Tabella(
+            scheda, self.anim, [("Run", 0.8, "w", "testo")] + self.COLONNE[1:],
+            vuoto="Le run simulate compariranno qui."
+        )
+        tabella.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=px(8))
+        stato = {"occupato": False}
+
+        def esegui(_event=None):
+            if stato["occupato"] or sim.in_chiusura:
+                return
+            try:
+                qta = int(var_quantita.get().strip().replace(".", "").replace(",", ""))
+                wr = float(var_wr.get().strip().replace(",", "."))
+            except ValueError:
+                self._mostra_popup_custom(
+                    sim, "Valori non validi", "Inserisci un numero intero valido e una percentuale.", tipo="errore")
+                return
+            if not (0.0 <= wr <= 100.0):
+                self._mostra_popup_custom(
+                    sim, "Win rate non valido", "Il win rate deve essere compreso tra 0% e 100%.", tipo="avviso")
+                return
+            modo = sel_modo.valore
+            if modo == "oro":
+                if not (2500 <= qta <= 2000000):
+                    self._mostra_popup_custom(
+                        sim, "Oro fuori intervallo",
+                        "Inserisci un budget iniziale compreso tra 2.500 e 2.000.000 Oro.", tipo="avviso")
+                    return
+                parametri = {"oro_iniziale": qta}
+            else:
+                if not (1 <= qta <= 5000):
+                    self._mostra_popup_custom(
+                        sim, "Eventi fuori intervallo",
+                        "Inserisci un numero di eventi compreso tra 1 e 5.000.", tipo="avviso")
+                    return
+                parametri = {"num_eventi": qta}
+
+            stato["occupato"] = True
+            btn_simula.configura(testo="Simulo…", attivo=False)
+            ui.esegui_in_background(
+                sim, lambda: self.manager.simula_eventi(wr, cicli_media=500, **parametri), mostra)
+
+        def mostra(res, errore):
+            stato["occupato"] = False
+            btn_simula.configura(testo="Simula", attivo=True)
+            if errore is not None:
+                self._mostra_popup_custom(sim, "Simulazione non riuscita", str(errore), tipo="errore")
+                return
+
+            riquadri["buste"].imposta(res["tot_buste"])
+            riquadri["gemme"].imposta(res["saldo_gemme"])
+            riquadri["pip"].imposta(res["tot_pip"])
+            riquadri["oro"].imposta(res["oro_speso"])
+
+            diff = res["differenza_buste"]
+            if diff > 0 or (diff == 0 and res["ingressi_extra"] > 0):
+                colore = Tema.VERDE
+            else:
+                colore = Tema.ORO if diff == 0 else Tema.ROSSO
+            riepilogo.itemconfigure(riga_shop, fill=colore, text=(
+                f"{'+' if diff > 0 else ''}{diff} buste rispetto allo shop: {res['tot_buste']} vinte contro "
+                f"{res['buste_shop']} + {res['golden_pack_shop']} Golden Pack"
+            ))
+            m = res["media_diff_buste"]
+            colore_media = Tema.VERDE if m > 0 else (Tema.ORO if m == 0 else Tema.ROSSO)
+            riepilogo.itemconfigure(riga_media, fill=colore_media, text=(
+                f"Media su {res['media_cicli']} simulazioni: {'+' if m > 0 else ''}{m} buste vs shop  "
+                f"({res['media_buste']} buste, ~{res['media_run']} run, ~{res['media_pip']} PIP, "
+                f"~{res['media_gemme_rimaste']} gemme)"
+            ))
+            resto = f", resto {ui.formatta(res['oro_rimanente'])} oro" if res["oro_rimanente"] > 0 else ""
+            riepilogo.itemconfigure(riga_run, text=(
+                f"{res['num_eventi']} run ({res['ingressi_oro']} oro, {res['ingressi_gemme']} gemme{resto})   "
+                f"Partite {res['wr_reale_partite']}% ({res['vittorie_partite']}V – {res['sconfitte_partite']}S)   "
+                f"Eventi {res['wr_eventi']}% ({res['eventi_vinti']}/{res['num_eventi']})   "
+                f"{res['ingressi_extra']} ingressi extra"
+            ))
+            tabella.imposta_righe([
+                self._riga_tabella(
+                    f"#{r['numero']}", r["vittorie"], r["sconfitte"], r["metodo"], r["gemme"], r["buste"], r["pip"]
+                ) for r in res["storico"]
+            ], cascata=True)
+
+        btn_simula = ui.Bottone(comandi, self.anim, "Simula", esegui, stile="primario", margine=26)
+        btn_simula.pack(side=tk.RIGHT)
+
+        sim.bind("<Return>", esegui)
+        sim.apri(campo_qta.entry, dimensioni=(px(880), px(650)))
+        campo_qta.seleziona()
 
 
 if __name__ == "__main__":
+    sys.setswitchinterval(0.001)  # i thread di calcolo cedono subito il passo alle animazioni
     _imposta_app_id_windows()
+    ui.abilita_dpi()
     root = tk.Tk()
     app = MTGAEventApp(root)
     root.mainloop()
