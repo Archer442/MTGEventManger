@@ -1331,3 +1331,161 @@ class Finestra(tk.Toplevel):
             (str(self), "finestra"), 130,
             lambda t: self.attributes("-alpha", 1 - t), fine=self.destroy
         )
+
+class MenuTendina(Tela):
+    """Menu a tendina custom con angoli arrotondati e popup coerente con Tema."""
+
+    def __init__(self, parent, anim, opzioni, valore, command=None, sfondo=Tema.SFONDO,
+                 larghezza=180, altezza=36, dim=13):
+        self._largo = px(larghezza)
+        self._alto = px(altezza)
+        super().__init__(
+            parent, anim, sfondo, width=self._largo, height=self._alto,
+            cursor="hand2", takefocus=1
+        )
+        self.opzioni = list(opzioni)
+        self.valore = valore
+        self.command = command
+        self._hover = 0.0
+        self._aperto = False
+        self._popup = None
+
+        self._rett = Rettangolo(self, px(10), Tema.CONTROLLO, sfondo, Tema.BORDO)
+        self._rett.posiziona(0, 0, self._largo, self._alto)
+        self._testo = self.create_text(
+            px(14), self._alto // 2, text=self._etichetta_per(valore),
+            anchor="w", font=font(dim, True), fill=Tema.TESTO
+        )
+        cx, cy = self._largo - px(16), self._alto // 2
+        self._freccia = self.create_polygon(
+            cx - px(4), cy - px(2), cx + px(4), cy - px(2), cx, cy + px(3),
+            fill=Tema.TESTO_2, outline=""
+        )
+
+        self.bind("<Enter>", lambda _e: self._verso("_hover", 1.0, 140))
+        self.bind("<Leave>", lambda _e: self._verso("_hover", 0.0, 220))
+        self.bind("<Button-1>", self._toggle_popup)
+        self.bind("<space>", self._toggle_popup)
+        self.bind("<Return>", self._toggle_popup)
+        self.bind("<FocusIn>", lambda _e: self._colora())
+        self.bind("<FocusOut>", lambda _e: self._colora())
+
+    def _etichetta_per(self, valore):
+        return next((t for v, t in self.opzioni if v == valore), self.opzioni[0][1] if self.opzioni else "")
+
+    def _verso(self, campo, arrivo, durata):
+        partenza = getattr(self, campo)
+
+        def passo(t):
+            setattr(self, campo, partenza + (arrivo - partenza) * t)
+            self._colora()
+
+        self.anima(campo, durata, passo)
+
+    def _colora(self):
+        t = 1.0 if self._aperto else self._hover
+        fondo = mescola(Tema.CONTROLLO, Tema.CONTROLLO_HOVER, t)
+        bordo = Tema.ORO if self._aperto else (Tema.TESTO_3 if self.focus_get() is self else Tema.BORDO)
+        self._rett.colora(fondo, bordo=bordo)
+        self.itemconfigure(self._freccia, fill=Tema.ORO if self._aperto else Tema.TESTO_2)
+
+    def imposta_opzioni(self, opzioni, valore=None):
+        self.opzioni = list(opzioni)
+        if valore is not None:
+            self.valore = valore
+        elif not any(v == self.valore for v, _t in self.opzioni) and self.opzioni:
+            self.valore = self.opzioni[0][0]
+        self.itemconfigure(self._testo, text=self._etichetta_per(self.valore))
+
+    def imposta(self, valore):
+        self.valore = valore
+        self.itemconfigure(self._testo, text=self._etichetta_per(valore))
+
+    def _toggle_popup(self, _e=None):
+        if self._aperto:
+            self._chiudi_popup()
+        else:
+            self._apri_popup()
+        return "break"
+
+    def _apri_popup(self):
+        if self._aperto or not self.opzioni:
+            return
+        self._aperto = True
+        self._colora()
+
+        riga_h = px(34)
+        pad = px(6)
+        w = self._largo
+        h = len(self.opzioni) * riga_h + 2 * pad
+
+        pop = tk.Toplevel(self)
+        pop.withdraw()
+        pop.overrideredirect(True)
+        pop.configure(bg=Tema.SFONDO)
+        self._popup = pop
+
+        x = self.winfo_rootx()
+        y = self.winfo_rooty() + self._alto + px(4)
+        pop.geometry(f"{w}x{h}+{x}+{y}")
+
+        tela = tk.Canvas(pop, bg=Tema.SFONDO, width=w, height=h, highlightthickness=0, bd=0)
+        tela.pack(fill=tk.BOTH, expand=True)
+        pannello = Rettangolo(tela, px(10), Tema.SCHEDA, Tema.SFONDO, Tema.BORDO)
+        pannello.posiziona(0, 0, w, h)
+
+        righe_ui = []
+        for idx, (val, testo) in enumerate(self.opzioni):
+            ry = pad + idx * riga_h
+            sel = (val == self.valore)
+            bg_item = Rettangolo(tela, px(7), "#26304A" if sel else Tema.SCHEDA, Tema.SCHEDA)
+            bg_item.posiziona(pad, ry, w - 2 * pad, riga_h)
+            bg_item.mostra(sel)
+            lbl = tela.create_text(
+                px(14), ry + riga_h // 2, text=testo, anchor="w",
+                font=font(13, sel), fill=Tema.ORO if sel else Tema.TESTO
+            )
+            righe_ui.append((val, testo, bg_item, lbl, sel))
+
+        def su_movimento(e):
+            idx = (e.y - pad) // riga_h
+            for i, (_v, _t, bg_item, _lbl, sel) in enumerate(righe_ui):
+                if i == idx:
+                    bg_item.colora("#26304A" if sel else Tema.CONTROLLO)
+                    bg_item.mostra(True)
+                else:
+                    bg_item.colora("#26304A")
+                    bg_item.mostra(sel)
+
+        def su_click(e):
+            idx = (e.y - pad) // riga_h
+            if 0 <= idx < len(righe_ui):
+                val, testo, *_ = righe_ui[idx]
+                self.valore = val
+                self.itemconfigure(self._testo, text=testo)
+                self._chiudi_popup()
+                if self.command:
+                    self.command(val)
+            else:
+                self._chiudi_popup()
+
+        tela.bind("<Motion>", su_movimento)
+        tela.bind("<Button-1>", su_click)
+        pop.bind("<Escape>", lambda _e: self._chiudi_popup())
+        pop.bind("<FocusOut>", lambda _e: self._chiudi_popup())
+
+        pop.deiconify()
+        pop.lift()
+        pop.focus_force()
+
+    def _chiudi_popup(self):
+        if not self._aperto:
+            return
+        self._aperto = False
+        self._colora()
+        if self._popup is not None:
+            try:
+                self._popup.destroy()
+            except tk.TclError:
+                pass
+            self._popup = None

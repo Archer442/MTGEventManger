@@ -15,6 +15,7 @@ class EventMenager:
     # Percorso fisso nella cartella Documenti dell'utente
     CARTELLA_DATI = os.path.join(os.path.expanduser("~"), "Documents", "MTGA_Event_Manager", "dati")
     FILE_IMPORTATI = os.path.join(CARTELLA_DATI, "log_importati.txt")
+    FILE_METODI = os.path.join(CARTELLA_DATI, "metodi_ingresso.json")
 
     # Percorso standard del Player.log di MTG Arena su Windows
     PERCORSO_LOG_MTGA = os.path.join(
@@ -27,6 +28,12 @@ class EventMenager:
         "trad", "bo3", "alchemy", "historic", "timeless",
         "explorer", "pioneer", "brawl", "draft", "sealed", "mwm"
     )
+
+    NOMI_MESI = {
+        "01": "Gennaio", "02": "Febbraio", "03": "Marzo", "04": "Aprile",
+        "05": "Maggio", "06": "Giugno", "07": "Luglio", "08": "Agosto",
+        "09": "Settembre", "10": "Ottobre", "11": "Novembre", "12": "Dicembre"
+    }
 
     # Tabella ricompense BO1: chiave = vittorie, valore = (gemme, buste, pip)
     ricompense = {
@@ -45,6 +52,7 @@ class EventMenager:
         os.makedirs(self.CARTELLA_DATI, exist_ok=True)
 
         self.modalita = "mese"
+        self.mese_selezionato = datetime.now().strftime("%Y_%m")
         self.saldo_gemme = 0
         self.spesa_tot_oro = 0
         self.tot_buste = 0
@@ -60,8 +68,10 @@ class EventMenager:
 
         self.carica_mese_corrente()
 
-    def nomefile_mese(self, data_str=None):
-        """Restituisce il percorso del file mensile (in base a data_str gg/mm/aaaa o al mese corrente)."""
+    def nomefile_mese(self, data_str=None, chiave_mese=None):
+        """Restituisce il percorso del file mensile (da chiave 'YYYY_MM', da data 'gg/mm/aaaa' o mese corrente)."""
+        if chiave_mese:
+            return os.path.join(self.CARTELLA_DATI, f"eventi_{chiave_mese}.txt")
         if data_str:
             try:
                 dt = datetime.strptime(data_str, "%d/%m/%Y")
@@ -71,6 +81,26 @@ class EventMenager:
         nome_file = datetime.now().strftime("eventi_%Y_%m.txt")
         return os.path.join(self.CARTELLA_DATI, nome_file)
 
+    def lista_mesi_registrati(self):
+        """
+        Restituisce la lista ordinata (dal più recente al più vecchio) di tuple
+        (chiave_mese, etichetta_leggibile), es. ('2026_12', 'Dicembre 2026').
+        Include sempre almeno il mese corrente.
+        """
+        chiavi = {datetime.now().strftime("%Y_%m")}
+        if os.path.exists(self.CARTELLA_DATI):
+            for nome_file in os.listdir(self.CARTELLA_DATI):
+                m = re.match(r"^eventi_(\d{4}_\d{2})\.txt$", nome_file)
+                if m:
+                    chiavi.add(m.group(1))
+
+        risultato = []
+        for chiave in sorted(chiavi, reverse=True):
+            anno, mese = chiave.split("_")
+            nome_mese = self.NOMI_MESI.get(mese, mese)
+            risultato.append((chiave, f"{nome_mese} {anno}"))
+        return risultato
+
     def aggiungi_evento(self, vittorie, sconfitte, metodo_pagamento, data_custom=None):
         """Salva un nuovo evento sul file del mese corretto e aggiorna i totali in memoria."""
         data = data_custom if data_custom else datetime.now().strftime("%d/%m/%Y")
@@ -79,7 +109,8 @@ class EventMenager:
         with open(percorso_target, "a", encoding="utf-8") as f:
             f.write(f"{data};{vittorie};{sconfitte};{metodo_pagamento}\n")
 
-        if self.modalita == "lifetime" or percorso_target == self.nomefile_mese():
+        percorso_attivo = self.nomefile_mese(chiave_mese=self.mese_selezionato)
+        if self.modalita == "lifetime" or percorso_target == percorso_attivo:
             self.aggiorna_dati(vittorie, sconfitte, metodo_pagamento)
 
     def aggiorna_dati(self, vittorie, sconfitte, metodo_pagamento):
@@ -159,15 +190,20 @@ class EventMenager:
         if self.modalita == "lifetime":
             self.carica_lifetime()
         else:
-            self.carica_mese_corrente()
+            self.carica_mese(self.mese_selezionato)
+
+    def carica_mese(self, chiave_mese):
+        """Carica i dati di uno specifico mese ('YYYY_MM')."""
+        self.modalita = "mese"
+        self.mese_selezionato = chiave_mese
+        self.azzera_contatori()
+        eventi = self.leggi_eventi_file(self.nomefile_mese(chiave_mese=chiave_mese))
+        for ev in eventi:
+            self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
 
     def carica_mese_corrente(self):
         """Azzera i contatori e ricalcola tutto leggendo il file del mese attuale."""
-        self.modalita = "mese"
-        self.azzera_contatori()
-        eventi = self.leggi_eventi_file(self.nomefile_mese())
-        for ev in eventi:
-            self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
+        self.carica_mese(datetime.now().strftime("%Y_%m"))
 
     def carica_lifetime(self):
         """Azzera i contatori, legge TUTTI i file mensili nella cartella dati e somma i risultati."""
@@ -219,7 +255,7 @@ class EventMenager:
         """Restituisce la lista degli eventi per la vista attiva (dal più recente al più vecchio)."""
         eventi = []
         if self.modalita == "mese":
-            eventi = self.leggi_eventi_file(self.nomefile_mese())
+            eventi = self.leggi_eventi_file(self.nomefile_mese(chiave_mese=self.mese_selezionato))
         else:
             for nome_file in sorted(os.listdir(self.CARTELLA_DATI)):
                 if nome_file.startswith("eventi_") and nome_file.endswith(".txt"):
@@ -239,6 +275,26 @@ class EventMenager:
     def _salva_id_importato(self, run_id):
         with open(self.FILE_IMPORTATI, "a", encoding="utf-8") as f:
             f.write(f"{run_id}\n")
+
+    def _carica_metodi_salvati(self):
+        if not os.path.exists(self.FILE_METODI):
+            return {}
+        try:
+            with open(self.FILE_METODI, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def _salva_metodi_salvati(self, metodi):
+        try:
+            chiavi_corso = [k for k in metodi.keys() if not k.startswith("_")]
+            if len(chiavi_corso) > 200:
+                for vecchia in chiavi_corso[:-200]:
+                    metodi.pop(vecchia, None)
+            with open(self.FILE_METODI, "w", encoding="utf-8") as f:
+                json.dump(metodi, f)
+        except Exception:
+            pass
 
     @classmethod
     def _is_nome_evento_standard_bo1(cls, ev_name):
@@ -284,7 +340,6 @@ class EventMenager:
 
             if ch == "{":
                 if profondita == 0:
-                    # Aggiorna la data leggendo l'intestazione tra il blocco precedente e questo
                     intestazione = testo[ultimo_idx_scansionato:i]
                     date_match = regex_data.findall(intestazione)
                     if date_match:
@@ -313,33 +368,41 @@ class EventMenager:
                 or ""
             )
             course_id = str(nodo.get("CourseId") or nodo.get("Id") or nodo.get("courseId") or "")
+            is_nostro_evento = self._is_nome_evento_standard_bo1(ev_name)
 
-            # 1. Rileva il metodo di pagamento all'iscrizione (EventJoin / EntryCurrency)
-            for chiave_valuta in ("EntryCurrency", "CurrencyType", "entryCurrency", "currencyType"):
+            # 1. Rileva il metodo di pagamento all'iscrizione (EventJoin / EntryCurrency / Cost)
+            for chiave_valuta in ("EntryCurrency", "CurrencyType", "entryCurrency", "currencyType", "Currency"):
                 if chiave_valuta in nodo:
                     valuta = str(nodo[chiave_valuta]).lower()
                     if "gem" in valuta:
                         if course_id:
                             metodi_ingresso[course_id] = "gemme"
-                        metodi_ingresso["_ultimo_metodo"] = "gemme"
+                        if is_nostro_evento or not ev_name:
+                            metodi_ingresso["_ultimo_metodo"] = "gemme"
                     elif "gold" in valuta or "coin" in valuta:
                         if course_id:
                             metodi_ingresso[course_id] = "oro"
-                        metodi_ingresso["_ultimo_metodo"] = "oro"
+                        if is_nostro_evento or not ev_name:
+                            metodi_ingresso["_ultimo_metodo"] = "oro"
 
             # Controllo variazione inventario (-2500 Gold o -375 Gems) prima/durante l'iscrizione
-            for chiave_delta in ("Delta", "delta", "InventoryDelta"):
+            for chiave_delta in ("Delta", "delta", "InventoryDelta", "inventoryDelta"):
                 delta = nodo.get(chiave_delta)
                 if isinstance(delta, dict):
-                    gold_d = delta.get("GoldDelta") or delta.get("goldDelta") or delta.get("Gold")
-                    gems_d = delta.get("GemsDelta") or delta.get("gemsDelta") or delta.get("Gems")
+                    gold_d = delta.get("GoldDelta") if "GoldDelta" in delta else delta.get("goldDelta", delta.get("Gold"))
+                    gems_d = delta.get("GemsDelta") if "GemsDelta" in delta else delta.get("gemsDelta", delta.get("Gems"))
                     if gold_d == -self.costo_oro:
                         metodi_ingresso["_ultimo_metodo"] = "oro"
                     elif gems_d == -self.costo_gemme:
                         metodi_ingresso["_ultimo_metodo"] = "gemme"
 
-            # 2. Rileva lo stato del corso evento (Course / Courses / EventGetCoursesV2)
-            if self._is_nome_evento_standard_bo1(ev_name):
+            # 2. Associa subito il CourseId al metodo appena pagato anche a run appena iniziata
+            if is_nostro_evento and course_id and course_id not in metodi_ingresso:
+                if "_ultimo_metodo" in metodi_ingresso:
+                    metodi_ingresso[course_id] = metodi_ingresso["_ultimo_metodo"]
+
+            # 3. Rileva lo stato del corso evento (Course / Courses / EventGetCoursesV2)
+            if is_nostro_evento:
                 modulo = str(nodo.get("CurrentModule") or nodo.get("currentModule") or "")
                 wins = nodo.get("CurrentWins") if "CurrentWins" in nodo else nodo.get("currentWins")
                 losses = nodo.get("CurrentLosses") if "CurrentLosses" in nodo else nodo.get("currentLosses")
@@ -354,7 +417,6 @@ class EventMenager:
                         or wins == 7
                         or losses == 3
                     )
-                    # Valida che lo score sia un risultato BO1 reale e completo
                     score_valido = (wins == 7 and 0 <= losses <= 2) or (losses == 3 and 0 <= wins <= 6)
                     if run_finita and score_valido:
                         uid = course_id if course_id else f"{ev_name}_{data_blocco}_{wins}W_{losses}L"
@@ -408,9 +470,6 @@ class EventMenager:
             self._ultima_size_log = stat.st_size
 
             with open(percorso, "r", encoding="utf-8", errors="ignore") as f:
-                # Nel polling automatico leggiamo gli ultimi 800 KB per mantenere la UI istantanea
-                if solo_nuove_modifiche and stat.st_size > 800_000:
-                    f.seek(stat.st_size - 800_000)
                 contenuto = f.read()
         except Exception as e:
             return {
@@ -426,11 +485,13 @@ class EventMenager:
         )
 
         blocchi = self._estrai_blocchi_json_con_data(contenuto)
-        metodi_ingresso = {}
+        metodi_ingresso = self._carica_metodi_salvati()
         run_concluse = {}
 
         for data_blocco, b in blocchi:
             self._cerca_corsi_ricorsivo(b, data_blocco, metodi_ingresso, run_concluse)
+
+        self._salva_metodi_salvati(metodi_ingresso)
 
         gia_importati = self._carica_id_importati()
         nuovi_importati = []

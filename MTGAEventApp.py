@@ -95,7 +95,6 @@ class SchedaShop(ui.Scheda):
         self._spazio = px(200)
 
     def disponi(self, w, _h):
-        # Le barre occupano ciò che resta dopo il testo più lungo
         estremi = [self.bbox(b["testo"]) for b in self._barre]
         testo = max((e[2] - e[0] for e in estremi if e), default=0)
         self._spazio = max(px(40), w - px(76) - px(10) - testo - px(20))
@@ -176,7 +175,6 @@ class MTGAEventApp:
         self.aggiorna_ui(cascata=True)
         self.anim.avvia("ingresso", 260, lambda t: self.root.attributes("-alpha", t))
 
-        # Avvia il controllo automatico silenzioso sui log di MTGA
         self._timer_log = self.root.after(1500, self._ciclo_auto_log)
 
     def _imposta_logo_finestra(self):
@@ -252,11 +250,14 @@ class MTGAEventApp:
         tk.Label(
             testata, text="Standard Event BO1", bg=Tema.SFONDO, fg=Tema.TESTO, font=font(22, True), padx=0
         ).pack(side=tk.LEFT)
-        self.segmento_vista = ui.Segmento(
-            testata, self.anim, [("mese", "Mese corrente"), ("lifetime", "Lifetime")], "mese",
-            command=self._cambia_vista, larghezza=118
+
+        opzioni_viste = self.manager.lista_mesi_registrati() + [("lifetime", "Lifetime")]
+        self.menu_vista = ui.MenuTendina(
+            testata, self.anim, opzioni_viste, self.manager.mese_selezionato,
+            command=self._cambia_vista, larghezza=180
         )
-        self.segmento_vista.pack(side=tk.LEFT, padx=(px(22), 0))
+        self.menu_vista.pack(side=tk.LEFT, padx=(px(22), 0))
+
         ui.Bottone(
             testata, self.anim, "+  Aggiungi evento", self._apri_dialog_evento, stile="primario"
         ).pack(side=tk.RIGHT)
@@ -333,10 +334,10 @@ class MTGAEventApp:
 
     def _cambia_vista(self, vista):
         with _LOCK_DATI:
-            if vista == "mese":
-                self.manager.carica_mese_corrente()
-            else:
+            if vista == "lifetime":
                 self.manager.carica_lifetime()
+            else:
+                self.manager.carica_mese(vista)
         self.aggiorna_ui(cascata=True)
 
     @staticmethod
@@ -400,6 +401,9 @@ class MTGAEventApp:
 
         with _LOCK_DATI:
             self.eventi = m.get_storico_eventi()
+        opzioni_viste = m.lista_mesi_registrati() + [("lifetime", "Lifetime")]
+        self.menu_vista.imposta_opzioni(opzioni_viste)
+
         self.lbl_conteggio.configure(text=str(len(self.eventi)) if self.eventi else "")
         self.tabella.imposta_righe(
             [
@@ -445,7 +449,6 @@ class MTGAEventApp:
 
     def _avvia_import_manuale(self):
         if not self._leggi_log(solo_nuove=False, al_termine=self._fine_import_manuale):
-            # È già in corso la lettura automatica: riprova appena finisce
             self.root.after(100, self._avvia_import_manuale)
 
     def _fine_import_manuale(self, risultato):
@@ -478,7 +481,6 @@ class MTGAEventApp:
                 self.aggiorna_ui(mantieni_selezione=True)
             al_termine(risultato)
 
-        # Thread non daemon: se chiudi l'app durante un import, la scrittura viene completata
         ui.esegui_in_background(
             self.root,
             lambda: self.lettore_log.sincronizza_da_log_mtga(solo_nuove_modifiche=solo_nuove),
@@ -588,7 +590,6 @@ class MTGAEventApp:
             anchor="w", pady=(0, px(16)))
 
         def sconfitte_impossibili(v):
-            # Un evento finisce a 7 vittorie (0-2 sconfitte) oppure a 3 sconfitte
             return () if v is None else ((3,) if v == 7 else (0, 1, 2))
 
         def cambia_vittorie(v):
