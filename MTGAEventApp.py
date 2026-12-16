@@ -3,9 +3,11 @@ import os
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 
 import UIKit as ui
 import i18n
+import versione
 from EventManager import EventManager
 from UIKit import Tema, font, px
 from i18n import t
@@ -151,7 +153,8 @@ class MTGAEventApp:
         self.root = root
         ui.inizializza(root)
         self.anim = ui.Animatore(root)
-        self.root.title(t("titolo_app"))
+        self._aggiornamento = None  # (versione, url) se su GitHub c'è una release più recente
+        self.root.title(self._titolo())
         self.root.configure(bg=Tema.SFONDO)
         self.root.attributes("-alpha", 0.0)
         w = min(px(1120), root.winfo_screenwidth() - px(40))
@@ -165,6 +168,7 @@ class MTGAEventApp:
         self.manager = EventManager()
         self.lettore_log = _LettoreLog()
         self.eventi = []
+        self.saldo_gemme = 0
         self.auto_log_attivo = True
         self._timer_log = None
         self._lettura_in_corso = False
@@ -178,17 +182,46 @@ class MTGAEventApp:
 
         # La prima lettura completa del log parte dopo le animazioni d'ingresso
         self._timer_log = self.root.after(2500, self._ciclo_auto_log)
+        self.root.after(4000, self._controlla_aggiornamenti)
 
-    def _colonne(self):
-        return [
-            (t("col_data"), 1.1, "w", "testo"),
-            (t("col_score"), 2.1, "w", "score"),
-            (t("col_esito"), 0.9, "w", "testo"),
-            (t("col_ingresso"), 1.2, "w", "testo"),
-            (t("col_gemme"), 0.8, "e", "testo"),
-            (t("col_buste"), 0.8, "e", "testo"),
-            (t("col_pip"), 0.8, "e", "testo"),
+    @staticmethod
+    def _titolo():
+        return f"{t('titolo_app')}  v{versione.VERSIONE}"
+
+    # =========================================================================
+    # AGGIORNAMENTI
+    # =========================================================================
+    def _controlla_aggiornamenti(self):
+        """Chiede a GitHub se c'è una versione nuova; senza rete o in caso di errore non mostra nulla."""
+        def finito(risultato, errore):
+            if errore is None and risultato:
+                self._aggiornamento = risultato
+                self._mostra_bottone_aggiornamento()
+
+        ui.esegui_in_background(self.root, versione.controlla_aggiornamenti, finito)
+
+    def _mostra_bottone_aggiornamento(self):
+        if not self._aggiornamento or not self.testata.winfo_exists():
+            return
+        nuova, url = self._aggiornamento
+        btn = ui.Bottone(
+            self.testata, self.anim, t("agg_disponibile", v=nuova), lambda: webbrowser.open(url), stile="primario"
+        )
+        btn.pack(side=tk.RIGHT, padx=(0, px(10)))
+        btn.appari()
+
+    def _colonne(self, con_mazzo=True):
+        colonne = [
+            (t("col_data"), 1.0, "w", "testo"),
+            (t("col_score"), 2.0, "w", "score"),
+            (t("col_esito"), 0.8, "w", "testo"),
+            (t("col_mazzo"), 1.8, "w", "testo"),
+            (t("col_ingresso"), 1.1, "w", "testo"),
+            (t("col_gemme"), 0.7, "e", "testo"),
+            (t("col_buste"), 0.7, "e", "testo"),
+            (t("col_pip"), 0.7, "e", "testo"),
         ]
+        return colonne if con_mazzo else colonne[:3] + colonne[4:]
 
     def _opzioni_viste(self):
         opzioni = []
@@ -202,9 +235,10 @@ class MTGAEventApp:
         i18n.imposta_lingua(nuova_lingua)
         for w in self.root.winfo_children():
             w.destroy()
-        self.root.title(t("titolo_app"))
+        self.root.title(self._titolo())
         self._costruisci_interfaccia()
         self.aggiorna_ui(cascata=True)
+        self._mostra_bottone_aggiornamento()
 
     def _imposta_logo_finestra(self):
         """Applica icone/icon.ico a tutte le finestre e alla taskbar (con supporto per .exe)."""
@@ -242,11 +276,15 @@ class MTGAEventApp:
         corpo.pack(fill=tk.BOTH, expand=True)
 
         # --- Intestazione ---
-        testata = tk.Frame(corpo, bg=Tema.SFONDO)
+        testata = self.testata = tk.Frame(corpo, bg=Tema.SFONDO)
         testata.pack(fill=tk.X, pady=(0, px(16)))
         tk.Label(
             testata, text=t("intestazione"), bg=Tema.SFONDO, fg=Tema.TESTO, font=font(22, True), padx=0
         ).pack(side=tk.LEFT)
+        # Versione in vista: serve a chi segnala un bug
+        tk.Label(
+            testata, text=f"v{versione.VERSIONE}", bg=Tema.SFONDO, fg=Tema.TESTO_3, font=font(12), padx=0
+        ).pack(side=tk.LEFT, padx=(px(8), 0), pady=(px(8), 0))
 
         vista_attiva = "lifetime" if self.manager.modalita == "lifetime" else self.manager.mese_selezionato
         self.menu_vista = ui.MenuTendina(
@@ -300,6 +338,10 @@ class MTGAEventApp:
             sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
         )
         self.btn_importa.pack(side=tk.RIGHT)
+        ui.Bottone(
+            barra, self.anim, t("btn_mazzi"), self._apri_riepilogo_mazzi,
+            sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
+        ).pack(side=tk.RIGHT, padx=(0, px(8)))
         ui.Interruttore(
             barra, self.anim, t("auto_log"), self.auto_log_attivo, self._imposta_auto_log
         ).pack(side=tk.RIGHT, padx=px(16))
@@ -342,7 +384,11 @@ class MTGAEventApp:
         self.aggiorna_ui(cascata=True)
 
     @staticmethod
-    def _riga_tabella(prima_cella, vittorie, sconfitte, metodo, gemme, buste, pip):
+    def _accorcia(testo, massimo=26):
+        return testo if len(testo) <= massimo else testo[:massimo - 1].rstrip() + "…"
+
+    @classmethod
+    def _riga_tabella(cls, prima_cella, vittorie, sconfitte, metodo, gemme, buste, pip, mazzo=None):
         if vittorie >= 6:
             colore = Tema.ORO
         elif vittorie >= 4:
@@ -353,27 +399,29 @@ class MTGAEventApp:
         def premio(valore, colore_premio):
             return (f"+{valore}", colore_premio) if valore else ("–", Tema.TESTO_3)
 
-        return {
-            "v": vittorie, "s": sconfitte,
-            "celle": [
-                (prima_cella, Tema.TESTO),
-                (f"{vittorie} – {sconfitte}", Tema.TESTO),
-                (t("esito_vinto") if vittorie >= 4 else t("esito_perso"), colore),
-                (metodo, Tema.TESTO_2),
-                premio(gemme, Tema.GEMMA),
-                premio(buste, Tema.BUSTA),
-                premio(pip, Tema.PIP),
-            ],
-        }
+        celle = [
+            (prima_cella, Tema.TESTO),
+            (f"{vittorie} – {sconfitte}", Tema.TESTO),
+            (t("esito_vinto") if vittorie >= 4 else t("esito_perso"), colore),
+            (metodo, Tema.TESTO_2),
+            premio(gemme, Tema.GEMMA),
+            premio(buste, Tema.BUSTA),
+            premio(pip, Tema.PIP),
+        ]
+        if mazzo is not None:
+            celle.insert(3, (cls._accorcia(mazzo), Tema.TESTO) if mazzo else ("–", Tema.TESTO_3))
+        return {"v": vittorie, "s": sconfitte, "celle": celle}
 
     def aggiorna_ui(self, cascata=False, mantieni_selezione=False):
         """Sincronizza tutti i widget della grafica con i dati calcolati dal Manager."""
         m = self.manager
         selezionato = self._evento_selezionato() if mantieni_selezione else None
 
+        with _LOCK_DATI:
+            self.saldo_gemme = m.saldo_gemme_complessivo()
         self.risorse["oro"].imposta(m.spesa_tot_oro)
-        self.risorse["gemme"].imposta(m.saldo_gemme)
-        self.risorse["ingressi"].imposta(m.calcola_eventi_in_gemme())
+        self.risorse["gemme"].imposta(self.saldo_gemme)
+        self.risorse["ingressi"].imposta(m.calcola_eventi_in_gemme(self.saldo_gemme))
         self.risorse["buste"].imposta(m.tot_buste)
         self.risorse["pip"].imposta(m.tot_pip)
 
@@ -413,7 +461,7 @@ class MTGAEventApp:
                 self._riga_tabella(
                     ev["data"], ev["vittorie"], ev["sconfitte"],
                     t("oro_2500") if ev["metodo"] == "oro" else t("gemme_375"),
-                    *m.get_ricompensa_evento(ev["vittorie"])
+                    *m.get_ricompensa_evento(ev["vittorie"]), mazzo=ev["mazzo"]
                 ) for ev in self.eventi
             ],
             cascata=cascata,
@@ -633,13 +681,24 @@ class MTGAEventApp:
         if is_modifica:
             metodo_default = evento_da_modificare["metodo"]
         else:
-            metodo_default = "gemme" if self.manager.saldo_gemme >= self.manager.costo_gemme else "oro"
+            metodo_default = "gemme" if self.saldo_gemme >= self.manager.costo_gemme else "oro"
         etichetta(t("dlg_ingresso"), 14)
         sel_metodo = ui.Segmento(
             corpo, self.anim, [("oro", t("oro_2500")), ("gemme", t("gemme_375"))], metodo_default,
             sfondo=Tema.SCHEDA, larghezza=130, colori={"oro": Tema.ORO, "gemme": Tema.GEMMA}
         )
         sel_metodo.pack(anchor="w")
+
+        # Mazzo: per una nuova run si propone l'ultimo mazzo usato
+        if is_modifica:
+            mazzo_iniziale = evento_da_modificare.get("mazzo", "")
+        else:
+            mazzo_iniziale = next((e["mazzo"] for e in self.eventi if e.get("mazzo")), "")
+        etichetta(t("dlg_mazzo"), 14)
+        var_mazzo = tk.StringVar(dialog, value=mazzo_iniziale)
+        ui.Campo(
+            corpo, self.anim, var_mazzo, 8 * 44 + 6, Tema.SCHEDA, allinea="left", forte=False
+        ).pack(anchor="w")
 
         lbl_premio = tk.Label(corpo, bg=Tema.SCHEDA, font=font(13), padx=0)
         lbl_premio.pack(anchor="w", pady=(px(18), px(18)))
@@ -664,20 +723,21 @@ class MTGAEventApp:
                 self._mostra_popup_custom(
                     dialog, t("dlg_incompleto_tit"), t("dlg_incompleto_msg"), tipo="avviso")
                 return
-            if not is_modifica and metodo == "gemme" and self.manager.saldo_gemme < self.manager.costo_gemme:
+            if not is_modifica and metodo == "gemme" and self.saldo_gemme < self.manager.costo_gemme:
                 if not self._mostra_popup_custom(
                     dialog, t("dlg_saldo_tit"),
-                    t("dlg_saldo_msg", g=self.manager.saldo_gemme),
+                    t("dlg_saldo_msg", g=self.saldo_gemme),
                     tipo="avviso", chiedi_conferma=True, testo_conferma=t("btn_registra")
                 ):
                     return
 
+            mazzo = var_mazzo.get()
             with _LOCK_DATI:
                 if is_modifica:
                     self.manager.modifica_evento(
-                        evento_da_modificare["file"], evento_da_modificare["indice"], v, s, metodo)
+                        evento_da_modificare["file"], evento_da_modificare["indice"], v, s, metodo, mazzo=mazzo)
                 else:
-                    self.manager.aggiungi_evento(v, s, metodo)
+                    self.manager.aggiungi_evento(v, s, metodo, mazzo=mazzo)
             self.aggiorna_ui()
             indice = self._indice_evento(evento_da_modificare) if is_modifica else 0
             if indice is not None and self.eventi:
@@ -696,6 +756,56 @@ class MTGAEventApp:
         aggiorna_premio()
         dialog.bind("<Return>", salva)
         dialog.apri(sel_v)
+
+    def _apri_riepilogo_mazzi(self):
+        """Statistiche per mazzo nel periodo mostrato (mese o lifetime)."""
+        finestra = ui.Finestra(self.root, self.anim, t("mazzi_titolo"), modale=False)
+        finestra.minsize(px(760), px(360))
+        corpo = tk.Frame(finestra, bg=Tema.SFONDO, padx=px(20), pady=px(18))
+        corpo.pack(fill=tk.BOTH, expand=True)
+
+        vista = "lifetime" if self.manager.modalita == "lifetime" else self.manager.mese_selezionato
+        periodo = dict(self._opzioni_viste()).get(vista, "")
+        tk.Label(
+            corpo, text=f"{t('mazzi_titolo')} · {periodo}", bg=Tema.SFONDO, fg=Tema.TESTO,
+            font=font(18, True), padx=0
+        ).pack(anchor="w")
+        tk.Label(
+            corpo, text=t("mazzi_nota"), bg=Tema.SFONDO, fg=Tema.TESTO_3, font=font(12), padx=0,
+            justify="left", wraplength=px(820)
+        ).pack(anchor="w", pady=(px(4), px(12)))
+
+        scheda = ui.Scheda(corpo, self.anim)
+        scheda.pack(fill=tk.BOTH, expand=True)
+        tabella = ui.Tabella(scheda, self.anim, [
+            (t("col_mazzo"), 2.4, "w", "testo"),
+            (t("col_run"), 0.6, "e", "testo"),
+            (t("mazzi_partite"), 1.1, "e", "testo"),
+            (t("mazzi_wr"), 0.9, "e", "testo"),
+            (t("wr_eventi"), 1.0, "e", "testo"),
+            (t("col_buste"), 0.7, "e", "testo"),
+            (t("mazzi_vs_shop"), 0.9, "e", "testo"),
+            (t("col_gemme"), 0.9, "e", "testo"),
+        ], vuoto=t("mazzi_vuoto"))
+        tabella.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=px(8))
+
+        l_w, l_l = ("W", "L") if i18n.lingua() == "en" else ("V", "S")
+        righe = []
+        for g in self.manager.riepilogo_mazzi(self.eventi):
+            colore_wr = Tema.VERDE if g["wr"] >= 55 else (Tema.ORO if g["wr"] >= 52 else Tema.ROSSO)
+            vs = g["vs_shop"]
+            righe.append({"v": 0, "s": 0, "celle": [
+                (self._accorcia(g["mazzo"], 34), Tema.TESTO) if g["mazzo"] else (t("mazzi_senza"), Tema.TESTO_3),
+                (str(g["run"]), Tema.TESTO),
+                (f"{g['vittorie']}{l_w} – {g['sconfitte']}{l_l}", Tema.TESTO_2),
+                (f"{g['wr']:.1f}%", colore_wr),
+                (f"{g['wr_eventi']:.1f}%", Tema.VERDE if g["wr_eventi"] >= 50 else Tema.ROSSO),
+                (str(g["buste"]), Tema.BUSTA),
+                (f"{'+' if vs > 0 else ''}{vs}", Tema.VERDE if vs > 0 else (Tema.ORO if vs == 0 else Tema.ROSSO)),
+                (f"{'+' if g['gemme_nette'] > 0 else ''}{g['gemme_nette']}", Tema.GEMMA),
+            ]})
+        finestra.apri(tabella, dimensioni=(px(880), px(460)))
+        tabella.imposta_righe(righe, cascata=True)
 
     def _apri_dialog_simulazione(self):
         """Simulatore Monte Carlo con reinvestimento automatico delle gemme."""
@@ -753,7 +863,7 @@ class MTGAEventApp:
         scheda = ui.Scheda(corpo, self.anim)
         scheda.pack(fill=tk.BOTH, expand=True)
         tabella = ui.Tabella(
-            scheda, self.anim, [(t("col_run"), 0.8, "w", "testo")] + self._colonne()[1:],
+            scheda, self.anim, [(t("col_run"), 0.8, "w", "testo")] + self._colonne(con_mazzo=False)[1:],
             vuoto=t("sim_vuota")
         )
         tabella.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=px(8))

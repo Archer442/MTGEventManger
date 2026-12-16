@@ -117,13 +117,27 @@ class EventManager:
             risultato.append((chiave, f"{nome_mese} {anno}"))
         return risultato
 
-    def aggiungi_evento(self, vittorie, sconfitte, metodo_pagamento, data_custom=None):
+    @staticmethod
+    def pulisci_mazzo(nome):
+        """Nome del mazzo adatto al file: niente ';' o a capo; i precostruiti '?=?Loc/.../Nome' diventano 'Nome'."""
+        nome = str(nome or "").strip()
+        if nome.startswith("?=?Loc/"):
+            nome = nome.rsplit("/", 1)[-1]
+        return " ".join(nome.replace(";", ",").split())[:60]
+
+    @staticmethod
+    def _riga_evento(data, vittorie, sconfitte, metodo, mazzo):
+        """Formato: data;vittorie;sconfitte;metodo[;mazzo] (il mazzo è facoltativo, compatibile con i vecchi file)."""
+        riga = f"{data};{vittorie};{sconfitte};{metodo}"
+        return (riga + f";{mazzo}" if mazzo else riga) + "\n"
+
+    def aggiungi_evento(self, vittorie, sconfitte, metodo_pagamento, data_custom=None, mazzo=""):
         """Salva un nuovo evento sul file del mese corretto e aggiorna i totali in memoria."""
         data = data_custom if data_custom else datetime.now().strftime("%d/%m/%Y")
         percorso_target = self.nomefile_mese(data)
 
         with open(percorso_target, "a", encoding="utf-8") as f:
-            f.write(f"{data};{vittorie};{sconfitte};{metodo_pagamento}\n")
+            f.write(self._riga_evento(data, vittorie, sconfitte, metodo_pagamento, self.pulisci_mazzo(mazzo)))
 
         percorso_attivo = self.nomefile_mese(chiave_mese=self.mese_selezionato)
         if self.modalita == "lifetime" or percorso_target == percorso_attivo:
@@ -162,9 +176,9 @@ class EventManager:
 
         eventi = []
         for idx, line in enumerate(self._leggi_righe(percorso_file)):
-            parti = line.strip().split(";")
+            parti = line.strip().split(";", 4)
             try:
-                data, vittorie, sconfitte, metodo_pagamento = parti
+                data, vittorie, sconfitte, metodo_pagamento = parti[:4]
                 vittorie, sconfitte = int(vittorie), int(sconfitte)
             except ValueError:
                 continue  # riga danneggiata: la si ignora senza bloccare il programma
@@ -174,7 +188,8 @@ class EventManager:
                 "data": data,
                 "vittorie": vittorie,
                 "sconfitte": sconfitte,
-                "metodo": metodo_pagamento if metodo_pagamento in self.METODI_VALIDI else "oro"
+                "metodo": metodo_pagamento if metodo_pagamento in self.METODI_VALIDI else "oro",
+                "mazzo": parti[4].strip() if len(parti) > 4 else ""
             })
         return eventi
 
@@ -191,15 +206,19 @@ class EventManager:
 
         self._ricarica_vista_attiva()
 
-    def modifica_evento(self, percorso_file, indice_riga, nuove_vittorie, nuove_sconfitte, nuovo_metodo):
-        """Aggiorna i valori di una riga esistente mantenendo la data originale e ricalcola."""
+    def modifica_evento(self, percorso_file, indice_riga, nuove_vittorie, nuove_sconfitte, nuovo_metodo, mazzo=None):
+        """Aggiorna i valori di una riga esistente mantenendo la data originale e ricalcola.
+        Con mazzo=None il mazzo già salvato resta invariato."""
         if not os.path.exists(percorso_file):
             return
 
         righe = self._leggi_righe(percorso_file)
         if 0 <= indice_riga < len(righe):
-            data_originale = righe[indice_riga].strip().split(";")[0]
-            righe[indice_riga] = f"{data_originale};{nuove_vittorie};{nuove_sconfitte};{nuovo_metodo}\n"
+            parti = righe[indice_riga].strip().split(";", 4)
+            if mazzo is None:
+                mazzo = parti[4] if len(parti) > 4 else ""
+            righe[indice_riga] = self._riga_evento(
+                parti[0], nuove_vittorie, nuove_sconfitte, nuovo_metodo, self.pulisci_mazzo(mazzo))
             with open(percorso_file, "w", encoding="utf-8") as f:
                 f.writelines(righe)
 
@@ -260,11 +279,44 @@ class EventManager:
         """Restituisce la tupla (gemme, buste, pip) per un dato numero di vittorie."""
         return self.ricompense.get(vittorie, (0, 0, 0))
 
-    def calcola_eventi_in_gemme(self):
-        """Calcola quanti ingressi extra sono pagabili con il saldo gemme attuale."""
-        if self.saldo_gemme <= 0:
-            return 0
-        return self.saldo_gemme // self.costo_gemme
+    def calcola_eventi_in_gemme(self, saldo=None):
+        """Calcola quanti ingressi extra sono pagabili con il saldo gemme indicato (default: quello della vista)."""
+        saldo = self.saldo_gemme if saldo is None else saldo
+        return max(0, saldo) // self.costo_gemme
+
+    def saldo_gemme_complessivo(self):
+        """Gemme vinte meno gemme spese su TUTTI i mesi: le gemme non si azzerano a inizio mese."""
+        saldo = 0
+        for percorso in self._file_mensili():
+            for ev in self.leggi_eventi_file(percorso):
+                saldo += self.get_ricompensa_evento(ev["vittorie"])[0]
+                if ev["metodo"] == "gemme":
+                    saldo -= self.costo_gemme
+        return saldo
+
+    def riepilogo_mazzi(self, eventi):
+        """Statistiche per mazzo sugli eventi indicati, dal mazzo più giocato al meno giocato."""
+        gruppi = {}
+        for ev in eventi:
+            g = gruppi.setdefault(ev.get("mazzo", ""), {
+                "mazzo": ev.get("mazzo", ""), "run": 0, "vittorie": 0, "sconfitte": 0,
+                "eventi_vinti": 0, "buste": 0, "pip": 0, "gemme_nette": 0, "oro": 0,
+            })
+            gemme, buste, pip = self.get_ricompensa_evento(ev["vittorie"])
+            g["run"] += 1
+            g["vittorie"] += ev["vittorie"]
+            g["sconfitte"] += ev["sconfitte"]
+            g["eventi_vinti"] += ev["vittorie"] >= 4
+            g["buste"] += buste
+            g["pip"] += pip
+            g["gemme_nette"] += gemme - (self.costo_gemme if ev["metodo"] == "gemme" else 0)
+            g["oro"] += self.costo_oro if ev["metodo"] == "oro" else 0
+        for g in gruppi.values():
+            partite = g["vittorie"] + g["sconfitte"]
+            g["wr"] = round(g["vittorie"] / partite * 100, 1) if partite else 0.0
+            g["wr_eventi"] = round(g["eventi_vinti"] / g["run"] * 100, 1)
+            g["vs_shop"] = g["buste"] - g["oro"] // self.costo_busta_shop
+        return sorted(gruppi.values(), key=lambda g: (g["mazzo"] == "", -g["run"], -g["wr"]))
 
     def get_storico_eventi(self):
         """Restituisce la lista degli eventi per la vista attiva (dal più recente al più vecchio)."""
@@ -308,8 +360,8 @@ class EventManager:
     def _salva_metodi_salvati(self, metodi):
         try:
             chiavi_corso = [k for k in metodi.keys() if not k.startswith("_")]
-            if len(chiavi_corso) > 300:
-                for vecchia in chiavi_corso[:-300]:
+            if len(chiavi_corso) > 600:  # metodo e mazzo degli ultimi ~300 corsi
+                for vecchia in chiavi_corso[:-600]:
                     metodi.pop(vecchia, None)
             with open(self.FILE_METODI, "w", encoding="utf-8") as f:
                 json.dump(metodi, f)
@@ -496,6 +548,11 @@ class EventManager:
                     metodo_iscrizione = metodi.pop(chiave_evento)
                     metodi.setdefault(course_id, metodo_iscrizione)
 
+                # Il mazzo scelto compare nel corso dalla prima partita in poi
+                riepilogo = nodo.get("CourseDeckSummary")
+                if isinstance(riepilogo, dict) and riepilogo.get("Name"):
+                    metodi["mazzo:" + course_id] = self.pulisci_mazzo(riepilogo["Name"])
+
                 # MTGA può omettere il contatore che vale zero (es. run 0-3)
                 if wins is not None or losses is not None:
                     wins, losses = wins or 0, losses or 0
@@ -595,7 +652,9 @@ class EventManager:
             if uid in gia_importati:
                 continue
             dati["metodo"] = metodi.get(uid) or metodi.get("_ultimo_metodo") or "oro"
-            self.aggiungi_evento(dati["vittorie"], dati["sconfitte"], dati["metodo"], data_custom=dati["data"])
+            dati["mazzo"] = metodi.get("mazzo:" + uid, "")
+            self.aggiungi_evento(
+                dati["vittorie"], dati["sconfitte"], dati["metodo"], data_custom=dati["data"], mazzo=dati["mazzo"])
             self._salva_id_importato(uid)
             gia_importati.add(uid)
             nuovi_importati.append(dati)

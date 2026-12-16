@@ -848,12 +848,12 @@ class Interruttore(Tela):
 class Campo(Tela):
     """Casella di testo arrotondata con bordo che si accende quando è attiva."""
 
-    def __init__(self, parent, anim, variabile, larghezza=100, sfondo=Tema.SCHEDA):
+    def __init__(self, parent, anim, variabile, larghezza=100, sfondo=Tema.SCHEDA, allinea="center", forte=True):
         super().__init__(parent, anim, sfondo, width=px(larghezza), height=px(36))
         self._rett = Rettangolo(self, px(9), Tema.CONTROLLO, sfondo, Tema.BORDO)
         self._rett.posiziona(0, 0, px(larghezza), px(36))
         self.entry = tk.Entry(
-            self, textvariable=variabile, font=font(14, True), justify="center", relief="flat", bd=0,
+            self, textvariable=variabile, font=font(14, forte), justify=allinea, relief="flat", bd=0,
             highlightthickness=0, bg=Tema.CONTROLLO, fg=Tema.TESTO, insertbackground=Tema.ORO,
             selectbackground="#4A5878", selectforeground=Tema.TESTO
         )
@@ -1224,6 +1224,8 @@ class Tabella(Tela):
             slot["fade"], slot["idx"], slot["sfondo"], slot["mostrato"] = fade, i, sfondo, True
 
     def _immagine_score(self, slot, riga, sfondo, fade):
+        if not any(c[3] == "score" for c in self.colonne):
+            return
         slot["ref"] = striscia_score(riga["v"], riga["s"], sfondo, round(fade * 4))
         self.itemconfigure(slot["img"], image=slot["ref"], state="normal")
 
