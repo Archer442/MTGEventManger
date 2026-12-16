@@ -1,11 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
+# Build: pyinstaller MTGAEventManager.spec  ->  dist/MTGA Event Manager.exe
 
 
 a = Analysis(
     ['MTGAEventApp.py'],
     pathex=[],
     binaries=[],
-    datas=[('icon.ico', '.'), ('icone', 'icone')],
+    datas=[('icone', 'icone')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -22,7 +23,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='MTGAEventManager',
+    name='MTGA Event Manager',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -35,5 +36,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['icon.ico'],
+    icon=['icone/icon.ico'],
 )

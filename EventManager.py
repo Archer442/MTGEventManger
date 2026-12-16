@@ -1,11 +1,14 @@
+from bisect import bisect_right
 from datetime import datetime
+from math import comb
 import json
 import os
 import random
 import re
+import time
 
 
-class EventMenager:
+class EventManager:
     # Costanti di costo degli eventi e shop
     costo_oro = 2500
     costo_gemme = 375
@@ -18,14 +21,15 @@ class EventMenager:
     FILE_METODI = os.path.join(CARTELLA_DATI, "metodi_ingresso.json")
 
     # Percorso standard del Player.log di MTG Arena su Windows
-    PERCORSO_LOG_MTGA = os.path.join(
-        os.path.expanduser("~"),
-        "AppData", "LocalLow", "Wizards Of The Coast", "MTGA", "Player.log"
+    CARTELLA_LOG_MTGA = os.path.join(
+        os.path.expanduser("~"), "AppData", "LocalLow", "Wizards Of The Coast", "MTGA"
     )
+    PERCORSO_LOG_MTGA = os.path.join(CARTELLA_LOG_MTGA, "Player.log")
+    PERCORSO_LOG_PRECEDENTE = os.path.join(CARTELLA_LOG_MTGA, "Player-prev.log")
 
     # Parole chiave di esclusione per evitare di importare BO3 o altri formati
     ESCLUSIONI_EVENTO = (
-        "trad", "bo3", "alchemy", "historic", "timeless",
+        "trad", "bo3", "bestof3", "alchemy", "historic", "timeless",
         "explorer", "pioneer", "brawl", "draft", "sealed", "mwm"
     )
 
@@ -47,6 +51,8 @@ class EventMenager:
         7: (500, 3, 1)
     }
 
+    METODI_VALIDI = ("oro", "gemme")
+
     def __init__(self):
         """Inizializza il manager, crea la cartella dati se manca e carica il mese corrente."""
         os.makedirs(self.CARTELLA_DATI, exist_ok=True)
@@ -62,9 +68,11 @@ class EventMenager:
         self.eventi_tot = 0
         self.eventi_vinti = 0
 
-        # Cache per evitare riletture inutili se Player.log non è stato modificato
-        self._ultimo_mtime_log = None
-        self._ultima_size_log = None
+        # Stato della lettura incrementale di Player.log: si leggono solo i byte nuovi
+        self._offset_log = None
+        self._ctime_log = None
+        self._ultima_data_log = None
+        self._ordine_data = None  # "dmy", "mdy" o None se non ancora deducibile
 
         self.carica_mese_corrente()
 
@@ -81,6 +89,17 @@ class EventMenager:
         nome_file = datetime.now().strftime("eventi_%Y_%m.txt")
         return os.path.join(self.CARTELLA_DATI, nome_file)
 
+    def _file_mensili(self):
+        """Percorsi di tutti i file mensili, dal più vecchio al più recente."""
+        try:
+            nomi = os.listdir(self.CARTELLA_DATI)
+        except OSError:
+            return []
+        return [
+            os.path.join(self.CARTELLA_DATI, n) for n in sorted(nomi)
+            if re.match(r"^eventi_\d{4}_\d{2}\.txt$", n)
+        ]
+
     def lista_mesi_registrati(self):
         """
         Restituisce la lista ordinata (dal più recente al più vecchio) di tuple
@@ -88,11 +107,8 @@ class EventMenager:
         Include sempre almeno il mese corrente.
         """
         chiavi = {datetime.now().strftime("%Y_%m")}
-        if os.path.exists(self.CARTELLA_DATI):
-            for nome_file in os.listdir(self.CARTELLA_DATI):
-                m = re.match(r"^eventi_(\d{4}_\d{2})\.txt$", nome_file)
-                if m:
-                    chiavi.add(m.group(1))
+        for percorso in self._file_mensili():
+            chiavi.add(os.path.basename(percorso)[7:14])
 
         risultato = []
         for chiave in sorted(chiavi, reverse=True):
@@ -133,25 +149,33 @@ class EventMenager:
         elif metodo_pagamento == "gemme":
             self.saldo_gemme -= self.costo_gemme
 
+    @staticmethod
+    def _leggi_righe(percorso_file):
+        """Righe non vuote del file: l'indice di ogni evento è la sua posizione in questa lista."""
+        with open(percorso_file, "r", encoding="utf-8", errors="replace") as f:
+            return [r for r in f if r.strip()]
+
     def leggi_eventi_file(self, percorso_file):
         """Legge un file mensile e restituisce una lista di dizionari con i riferimenti alla riga."""
         if not os.path.exists(percorso_file):
             return []
 
         eventi = []
-        with open(percorso_file, "r", encoding="utf-8") as f:
-            for idx, line in enumerate(f):
-                if not line.strip():
-                    continue
-                data, vittorie, sconfitte, metodo_pagamento = line.rstrip().split(";")
-                eventi.append({
-                    "file": percorso_file,
-                    "indice": idx,
-                    "data": data,
-                    "vittorie": int(vittorie),
-                    "sconfitte": int(sconfitte),
-                    "metodo": metodo_pagamento
-                })
+        for idx, line in enumerate(self._leggi_righe(percorso_file)):
+            parti = line.strip().split(";")
+            try:
+                data, vittorie, sconfitte, metodo_pagamento = parti
+                vittorie, sconfitte = int(vittorie), int(sconfitte)
+            except ValueError:
+                continue  # riga danneggiata: la si ignora senza bloccare il programma
+            eventi.append({
+                "file": percorso_file,
+                "indice": idx,
+                "data": data,
+                "vittorie": vittorie,
+                "sconfitte": sconfitte,
+                "metodo": metodo_pagamento if metodo_pagamento in self.METODI_VALIDI else "oro"
+            })
         return eventi
 
     def elimina_evento(self, percorso_file, indice_riga):
@@ -159,9 +183,7 @@ class EventMenager:
         if not os.path.exists(percorso_file):
             return
 
-        with open(percorso_file, "r", encoding="utf-8") as f:
-            righe = [r for r in f if r.strip()]
-
+        righe = self._leggi_righe(percorso_file)
         if 0 <= indice_riga < len(righe):
             righe.pop(indice_riga)
             with open(percorso_file, "w", encoding="utf-8") as f:
@@ -174,11 +196,9 @@ class EventMenager:
         if not os.path.exists(percorso_file):
             return
 
-        with open(percorso_file, "r", encoding="utf-8") as f:
-            righe = [r for r in f if r.strip()]
-
+        righe = self._leggi_righe(percorso_file)
         if 0 <= indice_riga < len(righe):
-            data_originale = righe[indice_riga].rstrip().split(";")[0]
+            data_originale = righe[indice_riga].strip().split(";")[0]
             righe[indice_riga] = f"{data_originale};{nuove_vittorie};{nuove_sconfitte};{nuovo_metodo}\n"
             with open(percorso_file, "w", encoding="utf-8") as f:
                 f.writelines(righe)
@@ -197,8 +217,7 @@ class EventMenager:
         self.modalita = "mese"
         self.mese_selezionato = chiave_mese
         self.azzera_contatori()
-        eventi = self.leggi_eventi_file(self.nomefile_mese(chiave_mese=chiave_mese))
-        for ev in eventi:
+        for ev in self.leggi_eventi_file(self.nomefile_mese(chiave_mese=chiave_mese)):
             self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
 
     def carica_mese_corrente(self):
@@ -209,13 +228,9 @@ class EventMenager:
         """Azzera i contatori, legge TUTTI i file mensili nella cartella dati e somma i risultati."""
         self.modalita = "lifetime"
         self.azzera_contatori()
-
-        for nome_file in sorted(os.listdir(self.CARTELLA_DATI)):
-            if nome_file.startswith("eventi_") and nome_file.endswith(".txt"):
-                percorso_completo = os.path.join(self.CARTELLA_DATI, nome_file)
-                eventi = self.leggi_eventi_file(percorso_completo)
-                for ev in eventi:
-                    self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
+        for percorso in self._file_mensili():
+            for ev in self.leggi_eventi_file(percorso):
+                self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
 
     def azzera_contatori(self):
         """Riporta a zero tutte le variabili di stato prima di un nuovo caricamento."""
@@ -253,19 +268,23 @@ class EventMenager:
 
     def get_storico_eventi(self):
         """Restituisce la lista degli eventi per la vista attiva (dal più recente al più vecchio)."""
-        eventi = []
         if self.modalita == "mese":
             eventi = self.leggi_eventi_file(self.nomefile_mese(chiave_mese=self.mese_selezionato))
         else:
-            for nome_file in sorted(os.listdir(self.CARTELLA_DATI)):
-                if nome_file.startswith("eventi_") and nome_file.endswith(".txt"):
-                    percorso = os.path.join(self.CARTELLA_DATI, nome_file)
-                    eventi.extend(self.leggi_eventi_file(percorso))
+            eventi = []
+            for percorso in self._file_mensili():
+                eventi.extend(self.leggi_eventi_file(percorso))
         return list(reversed(eventi))
 
     # =========================================================================
     # PARSER AUTOMATICO LOG MTG ARENA (Player.log)
     # =========================================================================
+    # Solo le righe che contengono uno di questi testi vengono decodificate come JSON:
+    # il resto del log (messaggi di gioco, spesso enormi) viene saltato senza analizzarlo.
+    _RE_RIGA_UTILE = re.compile(r"CourseId|EntryCurrency|EventPayEntry|CurrencyType|GoldDelta|GemsDelta")
+    _RE_DATA_LOG = re.compile(r"\b(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4})[ T,]+\d{1,2}:\d{2}:\d{2}")
+    _DECODER = json.JSONDecoder()
+
     def _carica_id_importati(self):
         if not os.path.exists(self.FILE_IMPORTATI):
             return set()
@@ -281,15 +300,16 @@ class EventMenager:
             return {}
         try:
             with open(self.FILE_METODI, "r", encoding="utf-8") as f:
-                return json.load(f)
+                dati = json.load(f)
+            return dati if isinstance(dati, dict) else {}
         except Exception:
             return {}
 
     def _salva_metodi_salvati(self, metodi):
         try:
             chiavi_corso = [k for k in metodi.keys() if not k.startswith("_")]
-            if len(chiavi_corso) > 200:
-                for vecchia in chiavi_corso[:-200]:
+            if len(chiavi_corso) > 300:
+                for vecchia in chiavi_corso[:-300]:
                     metodi.pop(vecchia, None)
             with open(self.FILE_METODI, "w", encoding="utf-8") as f:
                 json.dump(metodi, f)
@@ -304,208 +324,281 @@ class EventMenager:
         nome_low = str(ev_name).lower()
         if any(escl in nome_low for escl in cls.ESCLUSIONI_EVENTO):
             return False
-        return (
-            "constructed_event" in nome_low
-            or "standard_event" in nome_low
-        )
+        return "constructed_event" in nome_low or "standard_event" in nome_low
 
     @staticmethod
-    def _estrai_blocchi_json_con_data(testo):
+    def _metodo_da_valuta(valore):
+        """'Gem'/'Gems' -> gemme, 'Gold'/'Coins' -> oro, altro (es. 'None', token) -> None."""
+        v = str(valore).lower()
+        if "gem" in v:
+            return "gemme"
+        if "gold" in v or "coin" in v:
+            return "oro"
+        return None
+
+    def _deduci_ordine_data(self, date):
+        """Il formato della data nel log dipende dalla lingua di Windows: lo si deduce dai valori > 12."""
+        for a, b, _c in date:
+            if len(a) == 4:
+                continue
+            if int(a) > 12:
+                return "dmy"
+            if int(b) > 12:
+                return "mdy"
+        return None
+
+    def _normalizza_data(self, a, b, c):
+        """Converte una data del log in 'gg/mm/aaaa'. Restituisce None se non è valida."""
+        def crea(anno, mese, giorno):
+            try:
+                return datetime(anno + 2000 if anno < 100 else anno, mese, giorno)
+            except ValueError:
+                return None
+
+        if len(a) == 4:
+            data = crea(int(a), int(b), int(c))
+        elif self._ordine_data == "mdy":
+            data = crea(int(c), int(a), int(b))
+        elif self._ordine_data == "dmy":
+            data = crea(int(c), int(b), int(a))
+        else:
+            # Formato non ancora noto e giorno <= 12: vale l'interpretazione più vicina a oggi
+            oggi = datetime.now()
+            candidate = [d for d in (crea(int(c), int(b), int(a)), crea(int(c), int(a), int(b))) if d]
+            data = min(candidate, key=lambda d: abs((oggi - d).total_seconds()), default=None)
+        return data.strftime("%d/%m/%Y") if data else None
+
+    def _blocchi_rilevanti(self, testo):
         """
-        Estrae oggetti JSON di primo livello dal log associando a ciascuno
-        la data reale del log più vicina (es. '14/12/2026 16:57:03').
+        Restituisce [(data 'gg/mm/aaaa', oggetto JSON)] solo per le righe che parlano di eventi,
+        iscrizioni o pagamenti. Il testo viene analizzato a fette di ~1 MB (tagliate a fine riga)
+        con una breve pausa tra l'una e l'altra, così la finestra resta fluida anche con log enormi.
         """
         blocchi = []
-        profondita = 0
-        inizio = None
-        in_stringa = False
-        escape = False
-
-        regex_data = re.compile(r"(\d{2}/\d{2}/\d{4})\s+\d{2}:\d{2}:\d{2}")
-        ultima_data_trovata = datetime.now().strftime("%d/%m/%Y")
-        ultimo_idx_scansionato = 0
-
-        for i, ch in enumerate(testo):
-            if escape:
-                escape = False
-                continue
-            if ch == "\\":
-                escape = True
-                continue
-            if ch == '"':
-                in_stringa = not in_stringa
-                continue
-            if in_stringa:
-                continue
-
-            if ch == "{":
-                if profondita == 0:
-                    intestazione = testo[ultimo_idx_scansionato:i]
-                    date_match = regex_data.findall(intestazione)
-                    if date_match:
-                        ultima_data_trovata = date_match[-1]
-                    inizio = i
-                profondita += 1
-            elif ch == "}" and profondita > 0:
-                profondita -= 1
-                if profondita == 0 and inizio is not None:
-                    pezzo = testo[inizio:i + 1]
-                    ultimo_idx_scansionato = i + 1
-                    try:
-                        blocchi.append((ultima_data_trovata, json.loads(pezzo)))
-                    except Exception:
-                        pass
-                    inizio = None
+        inizio, passo = 0, 1024 * 1024
+        while inizio < len(testo):
+            fine = testo.rfind("\n", inizio, inizio + passo) + 1
+            if fine <= inizio:
+                fine = testo.find("\n", inizio + passo) + 1 or len(testo)
+            blocchi.extend(self._blocchi_in_fetta(testo[inizio:fine]))
+            inizio = fine
+            time.sleep(0.002)
         return blocchi
 
-    def _cerca_corsi_ricorsivo(self, nodo, data_blocco, metodi_ingresso, run_concluse):
-        """Scansiona ricorsivamente i payload JSON di MTGA per trovare iscrizioni e run concluse."""
+    def _blocchi_in_fetta(self, testo):
+        date_trovate = [(m.start(), m.groups()) for m in self._RE_DATA_LOG.finditer(testo)]
+        if self._ordine_data is None:
+            self._ordine_data = self._deduci_ordine_data([g for _p, g in date_trovate])
+        posizioni = [p for p, _g in date_trovate]
+        date_norm = [self._normalizza_data(*g) for _p, g in date_trovate]
+
+        blocchi = []
+        coperto_fino_a = 0
+        for m in self._RE_RIGA_UTILE.finditer(testo):
+            if m.start() < coperto_fino_a:
+                continue
+            inizio_riga = testo.rfind("\n", 0, m.start()) + 1
+            graffa = testo.find("{", inizio_riga, m.start())
+            fine_riga = testo.find("\n", m.start())
+            if fine_riga < 0:
+                fine_riga = len(testo)
+            if graffa < 0:
+                coperto_fino_a = fine_riga
+                continue
+            try:
+                oggetto, fine = self._DECODER.raw_decode(testo, graffa)
+            except ValueError:
+                coperto_fino_a = fine_riga
+                continue
+            coperto_fino_a = fine
+
+            # Data: l'ultima trovata prima del blocco (o, in mancanza, quella del pezzo di log precedente)
+            k = bisect_right(posizioni, graffa) - 1
+            data = None
+            while k >= 0 and data is None:
+                data = date_norm[k]
+                k -= 1
+            blocchi.append((data or self._ultima_data_log or datetime.now().strftime("%d/%m/%Y"), oggetto))
+
+        ultima_valida = next((d for d in reversed(date_norm) if d), None)
+        if ultima_valida:
+            self._ultima_data_log = ultima_valida
+        return blocchi
+
+    @staticmethod
+    def _figli(nodo):
+        """Valori figli di un nodo JSON; le stringhe che contengono JSON (es. 'request') vengono aperte."""
+        valori = nodo.values() if isinstance(nodo, dict) else nodo
+        for valore in valori:
+            if isinstance(valore, (dict, list)):
+                yield valore
+            elif isinstance(valore, str) and valore.startswith("{") and len(valore) > 2:
+                try:
+                    yield json.loads(valore)
+                except ValueError:
+                    pass
+
+    def _cerca_pagamenti(self, nodo, metodi):
+        """Prima passata: come è stato pagato l'ingresso di ogni corso."""
         if isinstance(nodo, dict):
-            ev_name = (
-                nodo.get("EventName")
-                or nodo.get("InternalEventName")
-                or nodo.get("eventName")
-                or ""
-            )
-            course_id = str(nodo.get("CourseId") or nodo.get("Id") or nodo.get("courseId") or "")
-            is_nostro_evento = self._is_nome_evento_standard_bo1(ev_name)
+            # a) Addebito effettivo nell'inventario: {"Source":"EventPayEntry","SourceId":<CourseId>,"InventoryGold":-2500}
+            if str(nodo.get("Source", "")).lower() == "eventpayentry":
+                gemme = nodo.get("InventoryGems") or 0
+                oro = nodo.get("InventoryGold") or 0
+                metodo = "gemme" if isinstance(gemme, int) and gemme < 0 else (
+                    "oro" if isinstance(oro, int) and oro < 0 else None)
+                id_corso = str(nodo.get("SourceId") or "")
+                if metodo and id_corso:
+                    metodi[id_corso] = metodo
 
-            # 1. Rileva il metodo di pagamento all'iscrizione (EventJoin / EntryCurrency / Cost)
-            for chiave_valuta in ("EntryCurrency", "CurrencyType", "entryCurrency", "currencyType", "Currency"):
-                if chiave_valuta in nodo:
-                    valuta = str(nodo[chiave_valuta]).lower()
-                    if "gem" in valuta:
-                        if course_id:
-                            metodi_ingresso[course_id] = "gemme"
-                        if is_nostro_evento or not ev_name:
-                            metodi_ingresso["_ultimo_metodo"] = "gemme"
-                    elif "gold" in valuta or "coin" in valuta:
-                        if course_id:
-                            metodi_ingresso[course_id] = "oro"
-                        if is_nostro_evento or not ev_name:
-                            metodi_ingresso["_ultimo_metodo"] = "oro"
+            # b) Richiesta di iscrizione: {"EventName":"Constructed_Event_2026","EntryCurrencyType":"Gem"}
+            nome = nodo.get("EventName") or nodo.get("InternalEventName") or nodo.get("eventName") or ""
+            if self._is_nome_evento_standard_bo1(nome):
+                for chiave, valore in nodo.items():
+                    if "currency" in chiave.lower() and isinstance(valore, str):
+                        metodo = self._metodo_da_valuta(valore)
+                        if metodo:
+                            metodi["_evento:" + str(nome).lower()] = metodo
+                            metodi["_ultimo_metodo"] = metodo
 
-            # Controllo variazione inventario (-2500 Gold o -375 Gems) prima/durante l'iscrizione
+            # c) Vecchi formati con variazione di inventario
             for chiave_delta in ("Delta", "delta", "InventoryDelta", "inventoryDelta"):
                 delta = nodo.get(chiave_delta)
                 if isinstance(delta, dict):
-                    gold_d = delta.get("GoldDelta") if "GoldDelta" in delta else delta.get("goldDelta", delta.get("Gold"))
-                    gems_d = delta.get("GemsDelta") if "GemsDelta" in delta else delta.get("gemsDelta", delta.get("Gems"))
+                    gold_d = delta.get("GoldDelta", delta.get("goldDelta"))
+                    gems_d = delta.get("GemsDelta", delta.get("gemsDelta"))
                     if gold_d == -self.costo_oro:
-                        metodi_ingresso["_ultimo_metodo"] = "oro"
+                        metodi["_ultimo_metodo"] = "oro"
                     elif gems_d == -self.costo_gemme:
-                        metodi_ingresso["_ultimo_metodo"] = "gemme"
+                        metodi["_ultimo_metodo"] = "gemme"
 
-            # 2. Associa subito il CourseId al metodo appena pagato anche a run appena iniziata
-            if is_nostro_evento and course_id and course_id not in metodi_ingresso:
-                if "_ultimo_metodo" in metodi_ingresso:
-                    metodi_ingresso[course_id] = metodi_ingresso["_ultimo_metodo"]
+        if isinstance(nodo, (dict, list)):
+            for figlio in self._figli(nodo):
+                self._cerca_pagamenti(figlio, metodi)
 
-            # 3. Rileva lo stato del corso evento (Course / Courses / EventGetCoursesV2)
-            if is_nostro_evento:
+    def _cerca_corsi(self, nodo, data_blocco, metodi, run_concluse):
+        """Seconda passata: associa i nuovi corsi al pagamento e raccoglie le run concluse."""
+        if isinstance(nodo, dict):
+            ev_name = nodo.get("InternalEventName") or nodo.get("EventName") or nodo.get("eventName") or ""
+            course_id = str(nodo.get("CourseId") or nodo.get("courseId") or "")
+
+            if course_id and self._is_nome_evento_standard_bo1(ev_name):
                 modulo = str(nodo.get("CurrentModule") or nodo.get("currentModule") or "")
-                wins = nodo.get("CurrentWins") if "CurrentWins" in nodo else nodo.get("currentWins")
-                losses = nodo.get("CurrentLosses") if "CurrentLosses" in nodo else nodo.get("currentLosses")
-
+                wins = nodo.get("CurrentWins", nodo.get("currentWins"))
+                losses = nodo.get("CurrentLosses", nodo.get("currentLosses"))
                 if wins is None and isinstance(nodo.get("WinLossRecord"), dict):
                     wins = nodo["WinLossRecord"].get("Wins")
                     losses = nodo["WinLossRecord"].get("Losses")
 
+                # Un corso appena creato (0-0) è quello dell'iscrizione appena pagata
+                chiave_evento = "_evento:" + str(ev_name).lower()
+                if chiave_evento in metodi and not wins and not losses:
+                    metodo_iscrizione = metodi.pop(chiave_evento)
+                    metodi.setdefault(course_id, metodo_iscrizione)
+
+                # MTGA può omettere il contatore che vale zero (es. run 0-3)
+                if wins is not None or losses is not None:
+                    wins, losses = wins or 0, losses or 0
+
                 if isinstance(wins, int) and isinstance(losses, int):
-                    run_finita = (
-                        modulo in {"ClaimPrize", "Complete", "EventComplete"}
-                        or wins == 7
-                        or losses == 3
-                    )
+                    run_finita = modulo in {"ClaimPrize", "Complete", "EventComplete"} or wins == 7 or losses == 3
                     score_valido = (wins == 7 and 0 <= losses <= 2) or (losses == 3 and 0 <= wins <= 6)
                     if run_finita and score_valido:
-                        uid = course_id if course_id else f"{ev_name}_{data_blocco}_{wins}W_{losses}L"
-                        metodo = (
-                            metodi_ingresso.get(course_id)
-                            or metodi_ingresso.get("_ultimo_metodo")
-                            or "oro"
-                        )
-                        run_concluse[uid] = {
-                            "uid": uid,
+                        run_concluse[course_id] = {
+                            "uid": course_id,
                             "data": data_blocco,
                             "vittorie": wins,
                             "sconfitte": losses,
-                            "metodo": metodo
                         }
 
-            for valore in nodo.values():
-                if isinstance(valore, str) and valore.startswith("{"):
-                    try:
-                        sub = json.loads(valore)
-                        self._cerca_corsi_ricorsivo(sub, data_blocco, metodi_ingresso, run_concluse)
-                    except Exception:
-                        pass
-                else:
-                    self._cerca_corsi_ricorsivo(valore, data_blocco, metodi_ingresso, run_concluse)
+        if isinstance(nodo, (dict, list)):
+            for figlio in self._figli(nodo):
+                self._cerca_corsi(figlio, data_blocco, metodi, run_concluse)
 
-        elif isinstance(nodo, list):
-            for item in nodo:
-                self._cerca_corsi_ricorsivo(item, data_blocco, metodi_ingresso, run_concluse)
+    def _analizza_testo(self, testo, metodi, run_concluse):
+        for data_blocco, blocco in self._blocchi_rilevanti(testo):
+            self._cerca_pagamenti(blocco, metodi)
+            self._cerca_corsi(blocco, data_blocco, metodi, run_concluse)
+
+    @staticmethod
+    def _leggi_da(percorso, offset):
+        """Legge dal byte `offset` fino all'ultima riga completa. Restituisce (testo, nuovo_offset)."""
+        with open(percorso, "rb") as f:
+            f.seek(offset)
+            dati = f.read()
+        taglio = dati.rfind(b"\n") + 1
+        # Decodifica a pezzi (tagliati a fine riga) così il thread cede spesso il passo alla UI
+        pezzi, inizio, passo = [], 0, 2 * 1024 * 1024
+        while inizio < taglio:
+            fine = dati.rfind(b"\n", inizio, min(taglio, inizio + passo)) + 1 or taglio
+            if fine <= inizio:
+                fine = taglio
+            pezzi.append(dati[inizio:fine].decode("utf-8", errors="replace"))
+            inizio = fine
+            time.sleep(0)
+        return "".join(pezzi), offset + taglio
 
     def sincronizza_da_log_mtga(self, percorso_custom=None, solo_nuove_modifiche=False):
         """
         Legge il file Player.log di MTGA, estrae eventuali Standard Event BO1 conclusi
         non ancora registrati e li importa automaticamente con la data reale del log.
+        Con solo_nuove_modifiche=True analizza solo la parte di log scritta dall'ultima lettura.
         """
         percorso = percorso_custom or self.PERCORSO_LOG_MTGA
         if not os.path.exists(percorso):
+            self._offset_log = None
             return {
                 "stato": "file_non_trovato",
                 "importati": 0,
                 "messaggio": f"File Player.log non trovato in:\n{percorso}\n\nAssicurati che MTG Arena sia installato su questo PC."
             }
 
-        try:
-            stat = os.stat(percorso)
-            if solo_nuove_modifiche:
-                if stat.st_mtime == self._ultimo_mtime_log and stat.st_size == self._ultima_size_log:
-                    return {"stato": "nessuna_novita", "importati": 0, "messaggio": ""}
-
-            self._ultimo_mtime_log = stat.st_mtime
-            self._ultima_size_log = stat.st_size
-
-            with open(percorso, "r", encoding="utf-8", errors="ignore") as f:
-                contenuto = f.read()
-        except Exception as e:
-            return {
-                "stato": "errore",
-                "importati": 0,
-                "messaggio": f"Impossibile leggere il log di MTGA:\n{e}"
-            }
-
-        detailed_attivo = (
-            "DETAILED LOGS: ENABLED" in contenuto.upper()
-            or "UnityCrossThreadLogger" in contenuto
-            or "CourseId" in contenuto
-        )
-
-        blocchi = self._estrai_blocchi_json_con_data(contenuto)
-        metodi_ingresso = self._carica_metodi_salvati()
+        metodi = self._carica_metodi_salvati()
+        metodi_prima = json.dumps(metodi, sort_keys=True)
         run_concluse = {}
 
-        for data_blocco, b in blocchi:
-            self._cerca_corsi_ricorsivo(b, data_blocco, metodi_ingresso, run_concluse)
+        try:
+            stat = os.stat(percorso)
+            # MTGA ricrea Player.log a ogni avvio: in quel caso si riparte dall'inizio
+            if stat.st_size < (self._offset_log or 0) or stat.st_ctime != self._ctime_log:
+                self._offset_log = None
+            lettura_completa = not solo_nuove_modifiche or self._offset_log is None
+            if lettura_completa:
+                self._offset_log = 0
+                self._ultima_data_log = None
+                self._ordine_data = None
+                # Il log della sessione precedente serve solo a recuperare come sono stati pagati i corsi
+                if os.path.exists(self.PERCORSO_LOG_PRECEDENTE) and percorso_custom is None:
+                    testo_prec, _ = self._leggi_da(self.PERCORSO_LOG_PRECEDENTE, 0)
+                    for _data, blocco in self._blocchi_rilevanti(testo_prec):
+                        self._cerca_pagamenti(blocco, metodi)
+                        self._cerca_corsi(blocco, "", metodi, {})
+                    self._ultima_data_log = None
+                    self._ordine_data = None
+            elif stat.st_size == self._offset_log:
+                return {"stato": "nessuna_novita", "importati": 0, "messaggio": ""}
 
-        self._salva_metodi_salvati(metodi_ingresso)
+            self._ctime_log = stat.st_ctime
+            contenuto, self._offset_log = self._leggi_da(percorso, self._offset_log)
+        except Exception as e:
+            self._offset_log = None
+            return {"stato": "errore", "importati": 0, "messaggio": str(e)}
+
+        self._analizza_testo(contenuto, metodi, run_concluse)
+        if json.dumps(metodi, sort_keys=True) != metodi_prima:
+            self._salva_metodi_salvati(metodi)
 
         gia_importati = self._carica_id_importati()
         nuovi_importati = []
 
         for uid, dati in run_concluse.items():
-            if uid not in gia_importati:
-                self.aggiungi_evento(
-                    dati["vittorie"],
-                    dati["sconfitte"],
-                    dati["metodo"],
-                    data_custom=dati["data"]
-                )
-                self._salva_id_importato(uid)
-                nuovi_importati.append(dati)
+            if uid in gia_importati:
+                continue
+            dati["metodo"] = metodi.get(uid) or metodi.get("_ultimo_metodo") or "oro"
+            self.aggiungi_evento(dati["vittorie"], dati["sconfitte"], dati["metodo"], data_custom=dati["data"])
+            self._salva_id_importato(uid)
+            gia_importati.add(uid)
+            nuovi_importati.append(dati)
 
         if nuovi_importati:
             self._ricarica_vista_attiva()
@@ -516,7 +609,12 @@ class EventMenager:
                 "messaggio": f"Importati {len(nuovi_importati)} nuovi Standard Event BO1 dal log di MTGA!"
             }
 
-        if not detailed_attivo and not solo_nuove_modifiche:
+        detailed_attivo = (
+            "CourseId" in contenuto
+            or "UnityCrossThreadLogger" in contenuto
+            or re.search(r"(?i)detailed logs:\s*enabled", contenuto) is not None
+        )
+        if lettura_completa and not detailed_attivo and not solo_nuove_modifiche:
             return {
                 "stato": "log_disabilitati",
                 "importati": 0,
@@ -538,53 +636,56 @@ class EventMenager:
     # =========================================================================
     # SIMULATORE MONTE CARLO
     # =========================================================================
-    def _esegui_singolo_ciclo(self, prob_vittoria, num_eventi=None, oro_iniziale=None, salva_storico=True):
+    @staticmethod
+    def _distribuzione_esiti(p):
+        """
+        Probabilità esatte di ogni risultato finale (vittorie, sconfitte) di una run BO1
+        (si termina a 7 vittorie o 3 sconfitte). Così ogni run costa un solo numero casuale.
+        """
+        q = 1.0 - p
+        esiti, cumulata, totale = [], [], 0.0
+        for v in range(7):          # run chiusa da 3 sconfitte: l'ultima partita è una sconfitta
+            esiti.append((v, 3))
+            totale += comb(v + 2, v) * p ** v * q ** 3
+            cumulata.append(totale)
+        for s in range(3):          # run chiusa da 7 vittorie: l'ultima partita è una vittoria
+            esiti.append((7, s))
+            totale += comb(6 + s, s) * p ** 7 * q ** s
+            cumulata.append(totale)
+        cumulata[-1] = max(cumulata[-1], 1.0)
+        return esiti, cumulata
+
+    def _esegui_singolo_ciclo(self, distribuzione, num_eventi=None, oro_iniziale=None, salva_storico=True):
         """Esegue un singolo ciclo di simulazione reinvestendo le gemme vinte."""
+        esiti, cumulata = distribuzione
+        casuale = random.random
+        ricompense = self.ricompense
+        costo_gemme, costo_oro = self.costo_gemme, self.costo_oro
+
         storico_sim = [] if salva_storico else None
         oro_rimanente = oro_iniziale if oro_iniziale is not None else 0
-        oro_speso = 0
-        saldo_gemme = 0
-        tot_buste = 0
-        tot_pip = 0
-        vittorie_partite = 0
-        sconfitte_partite = 0
-        eventi_vinti = 0
-        ingressi_oro = 0
-        ingressi_gemme = 0
-        idx = 0
+        oro_speso = saldo_gemme = tot_buste = tot_pip = 0
+        vittorie_partite = sconfitte_partite = eventi_vinti = 0
+        ingressi_oro = ingressi_gemme = idx = 0
+        limite = num_eventi if num_eventi is not None else 10000
 
-        MAX_RUN_SICUREZZA = 10000
-
-        while idx < MAX_RUN_SICUREZZA:
-            if num_eventi is not None:
-                if idx >= num_eventi:
-                    break
-            else:
-                if saldo_gemme < self.costo_gemme and oro_rimanente < self.costo_oro:
-                    break
-
+        while idx < limite:
+            if num_eventi is None and saldo_gemme < costo_gemme and oro_rimanente < costo_oro:
+                break
             idx += 1
 
-            if saldo_gemme >= self.costo_gemme:
-                saldo_gemme -= self.costo_gemme
-                metodo_usato = "Gemme (375)"
+            if saldo_gemme >= costo_gemme:
+                saldo_gemme -= costo_gemme
+                metodo_usato = "gemme"
                 ingressi_gemme += 1
             else:
-                if oro_iniziale is not None:
-                    oro_rimanente -= self.costo_oro
-                oro_speso += self.costo_oro
-                metodo_usato = "Oro (2.500)"
+                oro_rimanente -= costo_oro if oro_iniziale is not None else 0
+                oro_speso += costo_oro
+                metodo_usato = "oro"
                 ingressi_oro += 1
 
-            v = 0
-            s = 0
-            while v < 7 and s < 3:
-                if random.random() < prob_vittoria:
-                    v += 1
-                else:
-                    s += 1
-
-            gemme_vinte, buste_vinte, pip_vinti = self.get_ricompensa_evento(v)
+            v, s = esiti[bisect_right(cumulata, casuale())] if cumulata[-1] > 0 else (0, 3)
+            gemme_vinte, buste_vinte, pip_vinti = ricompense[v]
 
             saldo_gemme += gemme_vinte
             tot_buste += buste_vinte
@@ -603,11 +704,9 @@ class EventMenager:
                     "gemme": gemme_vinte,
                     "buste": buste_vinte,
                     "pip": pip_vinti,
-                    "esito": "Vinto" if v >= 4 else "Perso"
                 })
 
         buste_shop = oro_speso // self.costo_busta_shop
-        differenza_buste = tot_buste - buste_shop
 
         return {
             "storico": storico_sim,
@@ -617,7 +716,7 @@ class EventMenager:
             "ingressi_oro": ingressi_oro,
             "ingressi_gemme": ingressi_gemme,
             "saldo_gemme": saldo_gemme,
-            "ingressi_extra": saldo_gemme // self.costo_gemme,
+            "ingressi_extra": saldo_gemme // costo_gemme,
             "tot_buste": tot_buste,
             "tot_pip": tot_pip,
             "vittorie_partite": vittorie_partite,
@@ -625,27 +724,23 @@ class EventMenager:
             "eventi_vinti": eventi_vinti,
             "buste_shop": buste_shop,
             "golden_pack_shop": buste_shop // self.buste_per_golden,
-            "differenza_buste": differenza_buste
+            "differenza_buste": tot_buste - buste_shop
         }
 
     def simula_eventi(self, winrate_pct, num_eventi=None, oro_iniziale=None, cicli_media=500):
         """Simula un ciclo dettagliato + calcola la media attesa su `cicli_media` ripetizioni."""
         prob_vittoria = max(0.0, min(1.0, winrate_pct / 100.0))
+        distribuzione = self._distribuzione_esiti(prob_vittoria)
 
-        singolo = self._esegui_singolo_ciclo(prob_vittoria, num_eventi, oro_iniziale, salva_storico=True)
+        singolo = self._esegui_singolo_ciclo(distribuzione, num_eventi, oro_iniziale, salva_storico=True)
 
         tot_partite = singolo["vittorie_partite"] + singolo["sconfitte_partite"]
         singolo["wr_reale_partite"] = round((singolo["vittorie_partite"] / tot_partite) * 100, 1) if tot_partite else 0.0
         singolo["wr_eventi"] = round((singolo["eventi_vinti"] / singolo["num_eventi"]) * 100, 1) if singolo["num_eventi"] else 0.0
 
-        somma_diff = 0
-        somma_buste = 0
-        somma_run = 0
-        somma_pip = 0
-        somma_gemme_rimaste = 0
-
+        somma_diff = somma_buste = somma_run = somma_pip = somma_gemme_rimaste = 0
         for _ in range(cicli_media):
-            c = self._esegui_singolo_ciclo(prob_vittoria, num_eventi, oro_iniziale, salva_storico=False)
+            c = self._esegui_singolo_ciclo(distribuzione, num_eventi, oro_iniziale, salva_storico=False)
             somma_diff += c["differenza_buste"]
             somma_buste += c["tot_buste"]
             somma_run += c["num_eventi"]
@@ -669,19 +764,14 @@ class EventMenager:
         ingressi_extra = self.calcola_eventi_in_gemme()
 
         if self.eventi_tot == 0:
-            stato = "Nessun evento registrato"
             codice = "neutro"
         elif differenza_buste > 0 or (differenza_buste == 0 and ingressi_extra > 0):
-            stato = "WORTH IT! Stai battendo lo Shop"
             codice = "positivo"
         elif differenza_buste == 0 and golden_pack_shop > 0:
-            stato = f"LEGGERMENTE SOTTO (persi {golden_pack_shop} Golden Pack)"
             codice = "leggero_negativo"
         elif differenza_buste == 0:
-            stato = "IN PAREGGIO con lo Shop"
             codice = "neutro"
         else:
-            stato = "IN PERDITA rispetto allo Shop"
             codice = "negativo"
 
         return {
@@ -690,6 +780,5 @@ class EventMenager:
             "golden_pack_shop": golden_pack_shop,
             "differenza": differenza_buste,
             "ingressi_extra": ingressi_extra,
-            "stato": stato,
             "codice": codice
         }

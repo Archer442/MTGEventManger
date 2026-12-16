@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller (l'eseguibile va pubblicato nelle GitHub Releases, non nel repository)
+build/
+dist/
+
+# IDE
+.idea/
+.vscode/
+
+# Sistema
+Thumbs.db
+desktop.ini
+.DS_Store

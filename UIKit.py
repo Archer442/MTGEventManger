@@ -8,6 +8,7 @@ import math
 import os
 import queue
 import struct
+import sys
 import threading
 import time
 import tkinter as tk
@@ -366,7 +367,10 @@ def _forme_icona(tipo):
     return [(_cerchio(13, 13, 12), "#FF9D5C"), (_cerchio(13, 13, 10.6), "#C9541A"), (stella, "#FFF0A8")]
 
 
-CARTELLA_ICONE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icone")
+# Con PyInstaller i file aggiunti stanno in sys._MEIPASS
+CARTELLA_ICONE = os.path.join(
+    getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "icone"
+)
 
 
 def _leggi_png(percorso):
@@ -484,6 +488,54 @@ def striscia_score(vittorie, sconfitte, sfondo, passo_fade):
             colore = Tema.ROSSO if i - 7 < sconfitte else Tema.PISTA
         forme.append((_cerchio(x + d / 2, d / 2, d / 2, 20), mescola(sfondo, colore, passo_fade / 4)))
     return _rasterizza(w, d, sfondo, forme)
+
+
+def _banda(x1, y1, x2, y2, da, a):
+    """Striscia lungo il segmento (x1,y1)-(x2,y2), tra le distanze `da` e `a` dalla linea centrale."""
+    lungo = math.hypot(x2 - x1, y2 - y1)
+    nx, ny = -(y2 - y1) / lungo, (x2 - x1) / lungo
+    return [(x1 + nx * da, y1 + ny * da), (x2 + nx * da, y2 + ny * da),
+            (x2 + nx * a, y2 + ny * a), (x1 + nx * a, y1 + ny * a)]
+
+
+@lru_cache(maxsize=16)
+def bandiera(codice, w, h):
+    """Bandiera con antialiasing: 'it' tricolore, altrimenti Union Jack (proporzioni ufficiali su altezza 30)."""
+    if codice == "it":
+        terzo = round(w / 3)
+        return _rasterizza(w, h, "#F4F5F0", [
+            (_coppie(0, 0, terzo, 0, terzo, h, 0, h), "#009246"),
+            (_coppie(w - terzo, 0, w, 0, w, h, w - terzo, h), "#CE2B37"),
+        ])
+
+    def nitida(larghezza, totale):
+        """Da piccola, la croce va allineata ai pixel: larghezza intera e con la stessa parità del lato."""
+        if h >= 60:
+            return larghezza
+        n = max(2, round(larghezza))
+        if (totale - n) % 2:
+            n += 1 if n < larghezza or n == 2 else -1
+        return n
+
+    u = h / 30  # unità della costruzione ufficiale (bandiera alta 30)
+    cx, cy = w / 2, h / 2
+    rosso, bianco = "#C8102E", "#FFFFFF"
+    forme = [(_coppie(0, 0, w, 0, w, h, 0, h), "#012169")]
+    # Diagonali bianche (larghe 6)
+    forme += [(_banda(0, 0, w, h, -3 * u, 3 * u), bianco), (_banda(0, h, w, 0, -3 * u, 3 * u), bianco)]
+    # Diagonali rosse (larghe 2) sfalsate a girandola: in ogni quarto stanno dal lato indicato
+    for (ax, ay), (lx, ly) in (((0, 0), (0, cy)), ((w, 0), (cx, 0)), ((w, h), (w, cy)), ((0, h), (cx, h))):
+        nx, ny = -(ay - cy), (ax - cx)
+        verso = 1 if (lx - cx) * nx + (ly - cy) * ny > 0 else -1
+        forme.append((_banda(cx, cy, ax, ay, 0, verso * 2 * u), rosso))
+    # Croce di San Giorgio (rossa, larga 6) bordata di bianco (larga 10)
+    bordo = 2 * u if h >= 60 else max(1, round(2 * u))
+    rossa_v, rossa_o = nitida(6 * u, w), nitida(6 * u, h)
+    for extra, colore in ((bordo, bianco), (0, rosso)):
+        mv, mo = rossa_v / 2 + extra, rossa_o / 2 + extra
+        forme.append((_coppie(cx - mv, 0, cx + mv, 0, cx + mv, h, cx - mv, h), colore))
+        forme.append((_coppie(0, cy - mo, w, cy - mo, w, cy + mo, 0, cy + mo), colore))
+    return _rasterizza(w, h, "#012169", forme)
 
 
 class Anello:
@@ -1242,6 +1294,12 @@ class Avviso(Tela):
         self._testo = self.create_text(px(34), px(21), anchor="w", font=font(13, True), fill=Tema.TESTO)
         self._timer = None
         self._pos = px(60)
+        self.bind("<Destroy>", self._su_distruggi, add="+")
+
+    def _su_distruggi(self, e):
+        if e.widget is self and self._timer:
+            self.after_cancel(self._timer)
+            self._timer = None
 
     def mostra(self, testo, colore=Tema.VERDE):
         self.itemconfigure(self._testo, text=testo)
@@ -1297,6 +1355,15 @@ class Finestra(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.chiudi)
         self.bind("<Escape>", lambda _e: self.chiudi())
 
+        root_win = parent.winfo_toplevel()
+        if hasattr(root_win, "_icona_app"):
+            self.iconphoto(False, root_win._icona_app)
+        if hasattr(root_win, "_percorso_ico"):
+            try:
+                self.iconbitmap(root_win._percorso_ico)
+            except Exception:
+                pass
+
     def apri(self, fuoco=None, dimensioni=None):
         self.update_idletasks()
         p = self.genitore
@@ -1332,6 +1399,7 @@ class Finestra(tk.Toplevel):
             lambda t: self.attributes("-alpha", 1 - t), fine=self.destroy
         )
 
+
 class MenuTendina(Tela):
     """Menu a tendina custom con angoli arrotondati e popup coerente con Tema."""
 
@@ -1349,6 +1417,7 @@ class MenuTendina(Tela):
         self._hover = 0.0
         self._aperto = False
         self._popup = None
+        self._chiuso_alle = 0.0
 
         self._rett = Rettangolo(self, px(10), Tema.CONTROLLO, sfondo, Tema.BORDO)
         self._rett.posiziona(0, 0, self._largo, self._alto)
@@ -1404,7 +1473,8 @@ class MenuTendina(Tela):
     def _toggle_popup(self, _e=None):
         if self._aperto:
             self._chiudi_popup()
-        else:
+        elif time.perf_counter() - self._chiuso_alle > 0.25:
+            # Il click sul pulsante chiude già il popup (perde il fuoco): non va riaperto subito
             self._apri_popup()
         return "break"
 
@@ -1482,6 +1552,136 @@ class MenuTendina(Tela):
         if not self._aperto:
             return
         self._aperto = False
+        self._chiuso_alle = time.perf_counter()
+        self._colora()
+        if self._popup is not None:
+            try:
+                self._popup.destroy()
+            except tk.TclError:
+                pass
+            self._popup = None
+
+
+class SelettoreLingua(Tela):
+    """Pulsante compatto con bandiera e menu a tendina per cambiare lingua."""
+
+    def __init__(self, parent, anim, lingua_corrente, command, sfondo=Tema.SFONDO):
+        self._largo, self._alto = px(56), px(36)
+        super().__init__(
+            parent, anim, sfondo, width=self._largo, height=self._alto,
+            cursor="hand2", takefocus=1
+        )
+        self.lingua = lingua_corrente
+        self.command = command
+        self._hover = 0.0
+        self._aperto = False
+        self._popup = None
+        self._chiuso_alle = 0.0
+
+        self._rett = Rettangolo(self, px(10), Tema.CONTROLLO, sfondo, Tema.BORDO)
+        self._rett.posiziona(0, 0, self._largo, self._alto)
+        cx, cy = self._largo - px(12), self._alto // 2
+        self._freccia = self.create_polygon(
+            cx - px(3.5), cy - px(2), cx + px(3.5), cy - px(2), cx, cy + px(2.5),
+            fill=Tema.TESTO_2, outline=""
+        )
+        self._disegna_bandiera(self, self.lingua, px(11), (self._alto - px(14)) // 2, px(22), px(14))
+
+        self.bind("<Enter>", lambda _e: self._verso("_hover", 1.0, 140))
+        self.bind("<Leave>", lambda _e: self._verso("_hover", 0.0, 220))
+        self.bind("<Button-1>", self._toggle)
+
+    @staticmethod
+    def _disegna_bandiera(canvas, codice, x, y, w, h, tag="bandiera"):
+        # L'immagine resta in memoria grazie alla cache di bandiera()
+        canvas.create_image(int(x), int(y), image=bandiera(codice, int(w), int(h)), anchor="nw", tags=tag)
+
+    def _verso(self, campo, arrivo, durata):
+        partenza = getattr(self, campo)
+
+        def passo(t):
+            setattr(self, campo, partenza + (arrivo - partenza) * t)
+            self._colora()
+
+        self.anima(campo, durata, passo)
+
+    def _colora(self):
+        t = 1.0 if self._aperto else self._hover
+        self._rett.colora(mescola(Tema.CONTROLLO, Tema.CONTROLLO_HOVER, t),
+                          bordo=Tema.ORO if self._aperto else Tema.BORDO)
+        self.itemconfigure(self._freccia, fill=Tema.ORO if self._aperto else Tema.TESTO_2)
+
+    def _toggle(self, _e=None):
+        if self._aperto:
+            self._chiudi()
+        elif time.perf_counter() - self._chiuso_alle > 0.25:
+            self._apri()
+
+    def _apri(self):
+        self._aperto = True
+        self._colora()
+        opzioni = [("en", "English"), ("it", "Italiano")]
+        riga_h, pad, w = px(34), px(6), px(124)
+        h = len(opzioni) * riga_h + 2 * pad
+
+        pop = tk.Toplevel(self)
+        pop.withdraw()
+        pop.overrideredirect(True)
+        pop.configure(bg=Tema.SFONDO)
+        self._popup = pop
+
+        x = self.winfo_rootx() + self._largo - w
+        y = self.winfo_rooty() + self._alto + px(4)
+        pop.geometry(f"{w}x{h}+{x}+{y}")
+
+        tela = tk.Canvas(pop, bg=Tema.SFONDO, width=w, height=h, highlightthickness=0, bd=0)
+        tela.pack(fill=tk.BOTH, expand=True)
+        Rettangolo(tela, px(10), Tema.SCHEDA, Tema.SFONDO, Tema.BORDO).posiziona(0, 0, w, h)
+
+        righe = []
+        for idx, (codice, nome) in enumerate(opzioni):
+            ry = pad + idx * riga_h
+            sel = (codice == self.lingua)
+            bg = Rettangolo(tela, px(7), "#26304A" if sel else Tema.SCHEDA, Tema.SCHEDA)
+            bg.posiziona(pad, ry, w - 2 * pad, riga_h)
+            bg.mostra(sel)
+            self._disegna_bandiera(tela, codice, px(14), ry + (riga_h - px(12)) // 2, px(20), px(12), tag=f"b{idx}")
+            tela.create_text(px(42), ry + riga_h // 2, text=nome, anchor="w",
+                             font=font(13, sel), fill=Tema.ORO if sel else Tema.TESTO)
+            righe.append((codice, bg, sel))
+
+        def su_muovi(e):
+            idx = (e.y - pad) // riga_h
+            for i, (_c, bg, sel) in enumerate(righe):
+                bg.colora("#26304A" if sel else Tema.CONTROLLO)
+                bg.mostra(i == idx or sel)
+
+        def su_click(e):
+            idx = (e.y - pad) // riga_h
+            if 0 <= idx < len(righe):
+                nuovo = righe[idx][0]
+                self._chiudi()
+                if nuovo != self.lingua:
+                    self.lingua = nuovo
+                    self.delete("bandiera")
+                    self._disegna_bandiera(self, nuovo, px(11), (self._alto - px(14)) // 2, px(22), px(14))
+                    self.command(nuovo)
+            else:
+                self._chiudi()
+
+        tela.bind("<Motion>", su_muovi)
+        tela.bind("<Button-1>", su_click)
+        pop.bind("<Escape>", lambda _e: self._chiudi())
+        pop.bind("<FocusOut>", lambda _e: self._chiudi())
+        pop.deiconify()
+        pop.lift()
+        pop.focus_force()
+
+    def _chiudi(self):
+        if not self._aperto:
+            return
+        self._aperto = False
+        self._chiuso_alle = time.perf_counter()
         self._colora()
         if self._popup is not None:
             try:

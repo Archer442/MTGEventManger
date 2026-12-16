@@ -1,14 +1,14 @@
 import ctypes
 import os
-import struct
 import sys
-import tempfile
 import threading
 import tkinter as tk
 
 import UIKit as ui
-from EventManager import EventMenager
+import i18n
+from EventManager import EventManager
 from UIKit import Tema, font, px
+from i18n import t
 
 
 def _imposta_app_id_windows():
@@ -23,7 +23,7 @@ def _imposta_app_id_windows():
 _LOCK_DATI = threading.Lock()
 
 
-class _LettoreLog(EventMenager):
+class _LettoreLog(EventManager):
     """Manager separato che analizza Player.log in un thread, così la finestra non si blocca."""
 
     def aggiungi_evento(self, *args, **kwargs):
@@ -40,8 +40,8 @@ class SchedaWinrate(ui.Scheda):
     def __init__(self, parent, anim):
         super().__init__(parent, anim, height=px(132), width=px(470))
         self._d = px(92)
-        self.partite = self._crea("Partite")
-        self.eventi = self._crea("Eventi vinti")
+        self.partite = self._crea(t("wr_partite"))
+        self.eventi = self._crea(t("wr_eventi"))
 
     def _crea(self, titolo):
         return {
@@ -68,8 +68,8 @@ class SchedaWinrate(ui.Scheda):
         self.itemconfigure(gruppo["riga2"], text=riga2)
         partenza = gruppo["valore"]
 
-        def passo(t):
-            v = gruppo["valore"] = partenza + (valore - partenza) * t
+        def passo(t_anim):
+            v = gruppo["valore"] = partenza + (valore - partenza) * t_anim
             gruppo["anello"].disegna(v / 100, colore)
             self.itemconfigure(gruppo["perc"], text=f"{v:.1f}%", fill=colore)
 
@@ -83,7 +83,7 @@ class SchedaShop(ui.Scheda):
         super().__init__(parent, anim, height=px(132), width=px(440))
         self._verdetto = self.create_text(px(20), px(28), font=font(15, True), fill=Tema.TESTO, anchor="w")
         self._barre = []
-        for i, nome in enumerate(("Eventi", "Shop")):
+        for i, nome in enumerate((t("shop_eventi"), t("shop_shop"))):
             y = px(66) + i * px(32)
             self.create_text(px(20), y, text=nome, font=font(13), fill=Tema.TESTO_2, anchor="w")
             barra = ui.Rettangolo(self, px(5), Tema.BUSTA if i == 0 else "#56637F", Tema.SCHEDA)
@@ -111,12 +111,23 @@ class SchedaShop(ui.Scheda):
         self.coords(b["testo"], x + (lungo + px(10) if visibile else 0), b["y"])
 
     def imposta(self, analisi, colore):
-        self.itemconfigure(self._verdetto, text=analisi["stato"], fill=colore)
+        codice = analisi["codice"]
+        if codice == "positivo":
+            testo_stato = t("stato_positivo")
+        elif codice == "leggero_negativo":
+            testo_stato = t("stato_leggero_neg", n=analisi["golden_pack_shop"])
+        elif codice == "negativo":
+            testo_stato = t("stato_negativo")
+        else:
+            testo_stato = t("stato_nessun_evento") if analisi["buste_vinte"] == 0 and analisi["buste_shop"] == 0 else t("stato_neutro")
+
+        self.itemconfigure(self._verdetto, text=testo_stato, fill=colore)
         diff = analisi["differenza"]
         vinte, shop, golden = analisi["buste_vinte"], analisi["buste_shop"], analisi["golden_pack_shop"]
+        parola_buste = t("buste")
         testi = (
-            f"{vinte} buste ({'+' if diff > 0 else ''}{diff})",
-            f"{shop} buste" + (f" + {golden} Golden Pack" if golden else ""),
+            f"{vinte} {parola_buste} ({'+' if diff > 0 else ''}{diff})",
+            f"{shop} {parola_buste}" + (f" + {golden} Golden Pack" if golden else ""),
         )
         massimo = max(vinte, shop, 1)
         for b, testo in zip(self._barre, testi):
@@ -128,29 +139,19 @@ class SchedaShop(ui.Scheda):
     def _anima_barra(self, b, arrivo):
         partenza = b["t"]
 
-        def passo(t):
-            b["t"] = partenza + (arrivo - partenza) * t
+        def passo(t_anim):
+            b["t"] = partenza + (arrivo - partenza) * t_anim
             self._disegna_barra(b)
 
         self.anima(f"barra{b['y']}", 750, passo, ease=ui.esci_quinto)
 
 
 class MTGAEventApp:
-    COLONNE = [
-        ("Data", 1.1, "w", "testo"),
-        ("Score", 2.1, "w", "score"),
-        ("Esito", 0.9, "w", "testo"),
-        ("Ingresso", 1.2, "w", "testo"),
-        ("Gemme", 0.8, "e", "testo"),
-        ("Buste", 0.8, "e", "testo"),
-        ("Play-In", 0.8, "e", "testo"),
-    ]
-
     def __init__(self, root):
         self.root = root
         ui.inizializza(root)
         self.anim = ui.Animatore(root)
-        self.root.title("MTGA Standard Event BO1 — Economy Manager")
+        self.root.title(t("titolo_app"))
         self.root.configure(bg=Tema.SFONDO)
         self.root.attributes("-alpha", 0.0)
         w = min(px(1120), root.winfo_screenwidth() - px(40))
@@ -161,7 +162,7 @@ class MTGAEventApp:
 
         self._imposta_logo_finestra()
 
-        self.manager = EventMenager()
+        self.manager = EventManager()
         self.lettore_log = _LettoreLog()
         self.eventi = []
         self.auto_log_attivo = True
@@ -173,69 +174,65 @@ class MTGAEventApp:
         ui.colora_barra_titolo(self.root, Tema.SFONDO)
         self.root.update_idletasks()
         self.aggiorna_ui(cascata=True)
-        self.anim.avvia("ingresso", 260, lambda t: self.root.attributes("-alpha", t))
+        self.anim.avvia("ingresso", 260, lambda t_anim: self.root.attributes("-alpha", t_anim))
 
-        self._timer_log = self.root.after(1500, self._ciclo_auto_log)
+        # La prima lettura completa del log parte dopo le animazioni d'ingresso
+        self._timer_log = self.root.after(2500, self._ciclo_auto_log)
+
+    def _colonne(self):
+        return [
+            (t("col_data"), 1.1, "w", "testo"),
+            (t("col_score"), 2.1, "w", "score"),
+            (t("col_esito"), 0.9, "w", "testo"),
+            (t("col_ingresso"), 1.2, "w", "testo"),
+            (t("col_gemme"), 0.8, "e", "testo"),
+            (t("col_buste"), 0.8, "e", "testo"),
+            (t("col_pip"), 0.8, "e", "testo"),
+        ]
+
+    def _opzioni_viste(self):
+        opzioni = []
+        for chiave, _etichetta_orig in self.manager.lista_mesi_registrati():
+            anno, mese = chiave.split("_")
+            opzioni.append((chiave, f"{i18n.nome_mese(mese)} {anno}"))
+        opzioni.append(("lifetime", t("lifetime")))
+        return opzioni
+
+    def _cambia_lingua(self, nuova_lingua):
+        i18n.imposta_lingua(nuova_lingua)
+        for w in self.root.winfo_children():
+            w.destroy()
+        self.root.title(t("titolo_app"))
+        self._costruisci_interfaccia()
+        self.aggiorna_ui(cascata=True)
 
     def _imposta_logo_finestra(self):
-        """Genera un'icona 32x32 (gemma azzurra su scudo oro/antracite) e la applica a finestra e taskbar Windows."""
-        icona = tk.PhotoImage(width=32, height=32)
-        bg = "#181A1F"
-        bordo = "#F5B041"
-        gemma_scura = "#0284C7"
-        gemma_chiara = "#38BDF8"
-        riflesso = "#BAE6FD"
+        """Applica icone/icon.ico a tutte le finestre e alla taskbar (con supporto per .exe)."""
+        cartella_base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+        percorso_ico = os.path.join(cartella_base, "icone", "icon.ico")
+        percorso_png = os.path.join(cartella_base, "icone", "logo.png")
 
-        righe_rgba = []
-        for y in range(32):
-            riga_bytes = bytearray()
-            for x in range(32):
-                dx = abs(x - 15.5)
-                dy = abs(y - 15.5)
-                dist = dx + dy
-                if dist <= 6:
-                    col = riflesso if (x < 16 and y < 16) else gemma_chiara
-                elif dist <= 10:
-                    col = gemma_scura
-                elif dist <= 13:
-                    col = bordo
-                else:
-                    col = bg
-                icona.put(col, (x, y))
+        if os.path.isfile(percorso_ico):
+            try:
+                # default= vale anche per tutte le finestre secondarie: niente altro da fare
+                self.root.iconbitmap(default=percorso_ico)
+                self.root._percorso_ico = percorso_ico
+                return
+            except tk.TclError:
+                pass
 
-                r = int(col[1:3], 16)
-                g = int(col[3:5], 16)
-                b = int(col[5:7], 16)
-                a = 0 if dist > 14 else 255
-                riga_bytes.extend((b, g, r, a))
-            righe_rgba.append(bytes(riga_bytes))
-
-        self.root.iconphoto(True, icona)
-        self._icona_ref = icona
-
-        try:
-            ico_path = os.path.join(tempfile.gettempdir(), "mtga_event_manager_icon.ico")
-            self._scrivi_ico_32x32(ico_path, righe_rgba)
-            self.root.iconbitmap(default=ico_path)
-        except Exception:
-            pass
-
-    @staticmethod
-    def _scrivi_ico_32x32(percorso, righe_rgba):
-        """Genera un file .ico valido 32x32 a 32 bit BGRA senza dipendenze esterne."""
-        w, h = 32, 32
-        pixel_data = b"".join(reversed(righe_rgba))
-        and_mask = b"\x00" * (h * 4)
-        dib_header = struct.pack(
-            "<IIIHHIIIIII",
-            40, w, h * 2, 1, 32, 0, len(pixel_data) + len(and_mask), 0, 0, 0, 0
-        )
-        image_bytes = dib_header + pixel_data + and_mask
-        ico_header = struct.pack("<HHH", 0, 1, 1)
-        dir_entry = struct.pack("<BBBBHHII", w, h, 0, 0, 1, 32, len(image_bytes), 6 + 16)
-
-        with open(percorso, "wb") as f:
-            f.write(ico_header + dir_entry + image_bytes)
+        # Ripiego: il PNG è molto grande, quindi lo si riduce una volta sola
+        if os.path.isfile(percorso_png):
+            try:
+                icona_tk = tk.PhotoImage(file=percorso_png)
+                fattore = max(1, max(icona_tk.width(), icona_tk.height()) // 128)
+                if fattore > 1:
+                    icona_tk = icona_tk.subsample(fattore)
+                self.root.iconphoto(True, icona_tk)
+                self._icona_ref = icona_tk
+                self.root._icona_app = icona_tk
+            except Exception:
+                pass
 
     # =========================================================================
     # INTERFACCIA PRINCIPALE
@@ -248,32 +245,36 @@ class MTGAEventApp:
         testata = tk.Frame(corpo, bg=Tema.SFONDO)
         testata.pack(fill=tk.X, pady=(0, px(16)))
         tk.Label(
-            testata, text="Standard Event BO1", bg=Tema.SFONDO, fg=Tema.TESTO, font=font(22, True), padx=0
+            testata, text=t("intestazione"), bg=Tema.SFONDO, fg=Tema.TESTO, font=font(22, True), padx=0
         ).pack(side=tk.LEFT)
 
-        opzioni_viste = self.manager.lista_mesi_registrati() + [("lifetime", "Lifetime")]
+        vista_attiva = "lifetime" if self.manager.modalita == "lifetime" else self.manager.mese_selezionato
         self.menu_vista = ui.MenuTendina(
-            testata, self.anim, opzioni_viste, self.manager.mese_selezionato,
+            testata, self.anim, self._opzioni_viste(), vista_attiva,
             command=self._cambia_vista, larghezza=180
         )
         self.menu_vista.pack(side=tk.LEFT, padx=(px(22), 0))
 
+        ui.SelettoreLingua(
+            testata, self.anim, i18n.lingua(), self._cambia_lingua
+        ).pack(side=tk.RIGHT, padx=(px(10), 0))
+
         ui.Bottone(
-            testata, self.anim, "+  Aggiungi evento", self._apri_dialog_evento, stile="primario"
+            testata, self.anim, t("btn_aggiungi"), self._apri_dialog_evento, stile="primario"
         ).pack(side=tk.RIGHT)
         ui.Bottone(
-            testata, self.anim, "Simula run", self._apri_dialog_simulazione
+            testata, self.anim, t("btn_simula"), self._apri_dialog_simulazione
         ).pack(side=tk.RIGHT, padx=(0, px(10)))
 
         # --- Risorse ---
         fila = tk.Frame(corpo, bg=Tema.SFONDO)
         fila.pack(fill=tk.X, pady=(0, px(12)))
         self.risorse = self._crea_riquadri(fila, (
-            ("oro", "oro", "Oro speso", Tema.ORO),
-            ("gemme", "gemme", "Saldo gemme", Tema.GEMMA),
-            ("ingressi", "ingressi", "Ingressi in gemme", Tema.VERDE),
-            ("buste", "buste", "Buste vinte", Tema.BUSTA),
-            ("pip", "pip", "Play-In Point", Tema.PIP),
+            ("oro", "oro", t("res_oro"), Tema.ORO),
+            ("gemme", "gemme", t("res_gemme"), Tema.GEMMA),
+            ("ingressi", "ingressi", t("res_ingressi"), Tema.VERDE),
+            ("buste", "buste", t("res_buste"), Tema.BUSTA),
+            ("pip", "pip", t("res_pip"), Tema.PIP),
         ))
 
         # --- Analisi ---
@@ -290,34 +291,34 @@ class MTGAEventApp:
         storico.pack(fill=tk.BOTH, expand=True)
         barra = tk.Frame(storico, bg=Tema.SCHEDA)
         barra.pack(fill=tk.X, padx=px(18), pady=(px(12), px(6)))
-        tk.Label(barra, text="Storico run", bg=Tema.SCHEDA, fg=Tema.TESTO, font=font(15, True), padx=0).pack(side=tk.LEFT)
+        tk.Label(barra, text=t("storico_titolo"), bg=Tema.SCHEDA, fg=Tema.TESTO, font=font(15, True), padx=0).pack(side=tk.LEFT)
         self.lbl_conteggio = tk.Label(barra, bg=Tema.SCHEDA, fg=Tema.TESTO_3, font=font(13))
         self.lbl_conteggio.pack(side=tk.LEFT, padx=(px(6), 0))
 
         self.btn_importa = ui.Bottone(
-            barra, self.anim, "Importa da log", self._importa_log_manuale,
+            barra, self.anim, t("btn_importa"), self._importa_log_manuale,
             sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
         )
         self.btn_importa.pack(side=tk.RIGHT)
         ui.Interruttore(
-            barra, self.anim, "Auto-log MTGA", True, self._imposta_auto_log
+            barra, self.anim, t("auto_log"), self.auto_log_attivo, self._imposta_auto_log
         ).pack(side=tk.RIGHT, padx=px(16))
 
         self.azioni_riga = tk.Frame(barra, bg=Tema.SCHEDA)
         self.btn_modifica = ui.Bottone(
-            self.azioni_riga, self.anim, "Modifica", self._modifica_selezionato,
+            self.azioni_riga, self.anim, t("btn_modifica"), self._modifica_selezionato,
             sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
         )
         self.btn_modifica.pack(side=tk.LEFT, padx=(0, px(8)))
         self.btn_elimina = ui.Bottone(
-            self.azioni_riga, self.anim, "Elimina", self._elimina_selezionato, stile="pericolo",
+            self.azioni_riga, self.anim, t("btn_elimina"), self._elimina_selezionato, stile="pericolo",
             sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
         )
         self.btn_elimina.pack(side=tk.LEFT)
 
         self.tabella = ui.Tabella(
-            storico, self.anim, self.COLONNE,
-            vuoto="Nessuna run in questo periodo.\nAggiungi un evento o importalo dal log di MTG Arena.",
+            storico, self.anim, self._colonne(),
+            vuoto=t("tab_vuota"),
             al_cambio=self._su_selezione, al_doppio=self._modifica_selezionato, al_canc=self._elimina_selezionato
         )
         self.tabella.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=(0, px(10)))
@@ -357,7 +358,7 @@ class MTGAEventApp:
             "celle": [
                 (prima_cella, Tema.TESTO),
                 (f"{vittorie} – {sconfitte}", Tema.TESTO),
-                ("Vinto" if vittorie >= 4 else "Perso", colore),
+                (t("esito_vinto") if vittorie >= 4 else t("esito_perso"), colore),
                 (metodo, Tema.TESTO_2),
                 premio(gemme, Tema.GEMMA),
                 premio(buste, Tema.BUSTA),
@@ -382,13 +383,16 @@ class MTGAEventApp:
         else:
             colore_wr = Tema.VERDE if wr >= 55 else (Tema.ORO if wr >= 52 else Tema.ROSSO)
             colore_ev = Tema.VERDE if wr_ev >= 50 else Tema.ROSSO
+
+        l_w, l_l = ("W", "L") if i18n.lingua() == "en" else ("V", "S")
         self.scheda_wr.imposta(
             self.scheda_wr.partite, wr, colore_wr,
-            f"{m.vittorie_tot}V – {m.sconfitte_tot}S", "obiettivo oltre 52%"
+            f"{m.vittorie_tot}{l_w} – {m.sconfitte_tot}{l_l}", t("wr_obiettivo")
         )
+        of_word = "of" if i18n.lingua() == "en" else "su"
         self.scheda_wr.imposta(
             self.scheda_wr.eventi, wr_ev, colore_ev,
-            f"{m.eventi_vinti} su {m.eventi_tot}", "da 4 vittorie in su"
+            f"{m.eventi_vinti} {of_word} {m.eventi_tot}", t("wr_da4")
         )
 
         analisi = m.analisi_convenienza()
@@ -401,15 +405,14 @@ class MTGAEventApp:
 
         with _LOCK_DATI:
             self.eventi = m.get_storico_eventi()
-        opzioni_viste = m.lista_mesi_registrati() + [("lifetime", "Lifetime")]
-        self.menu_vista.imposta_opzioni(opzioni_viste)
+        self.menu_vista.imposta_opzioni(self._opzioni_viste())
 
         self.lbl_conteggio.configure(text=str(len(self.eventi)) if self.eventi else "")
         self.tabella.imposta_righe(
             [
                 self._riga_tabella(
                     ev["data"], ev["vittorie"], ev["sconfitte"],
-                    "Oro (2.500)" if ev["metodo"] == "oro" else "Gemme (375)",
+                    t("oro_2500") if ev["metodo"] == "oro" else t("gemme_375"),
                     *m.get_ricompensa_evento(ev["vittorie"])
                 ) for ev in self.eventi
             ],
@@ -438,13 +441,13 @@ class MTGAEventApp:
 
     def _fine_auto_log(self, risultato):
         if risultato["importati"] > 0:
-            self.avviso.mostra(risultato["messaggio"])
+            self.avviso.mostra(t("avviso_importati", n=risultato["importati"]))
 
     def _importa_log_manuale(self):
         if self._import_manuale_in_attesa:
             return
         self._import_manuale_in_attesa = True
-        self.btn_importa.configura(testo="Leggo il log…", attivo=False)
+        self.btn_importa.configura(testo=t("btn_leggo_log"), attivo=False)
         self._avvia_import_manuale()
 
     def _avvia_import_manuale(self):
@@ -453,15 +456,20 @@ class MTGAEventApp:
 
     def _fine_import_manuale(self, risultato):
         self._import_manuale_in_attesa = False
-        self.btn_importa.configura(testo="Importa da log", attivo=True)
-        if risultato["stato"] in ("file_non_trovato", "log_disabilitati"):
-            self._mostra_popup_custom(self.root, "Configurazione log MTGA", risultato["messaggio"], tipo="avviso")
+        self.btn_importa.configura(testo=t("btn_importa"), attivo=True)
+        if risultato["stato"] == "file_non_trovato":
+            self._mostra_popup_custom(
+                self.root, t("popup_log_tit"), t("log_non_trovato", percorso=EventManager.PERCORSO_LOG_MTGA),
+                tipo="avviso")
+        elif risultato["stato"] == "log_disabilitati":
+            self._mostra_popup_custom(self.root, t("popup_log_tit"), t("log_disabilitati"), tipo="avviso")
         elif risultato["stato"] == "errore":
-            self._mostra_popup_custom(self.root, "Log MTGA", risultato["messaggio"], tipo="errore")
+            self._mostra_popup_custom(
+                self.root, t("popup_log_err"), t("log_errore", errore=risultato["messaggio"]), tipo="errore")
         elif risultato["importati"] > 0:
-            self.avviso.mostra(risultato["messaggio"])
+            self.avviso.mostra(t("avviso_importati", n=risultato["importati"]))
         else:
-            self.avviso.mostra("Nessuna nuova run conclusa nel log di MTGA", Tema.GEMMA)
+            self.avviso.mostra(t("avviso_nessuna_run"), Tema.GEMMA)
 
     def _leggi_log(self, solo_nuove, al_termine):
         """Legge il log in un thread. Restituisce False se una lettura è già in corso."""
@@ -472,12 +480,10 @@ class MTGAEventApp:
         def finito(risultato, errore):
             self._lettura_in_corso = False
             if errore is not None:
-                risultato = {
-                    "stato": "errore", "importati": 0,
-                    "messaggio": f"Impossibile importare dal log di MTGA:\n{errore}"
-                }
+                risultato = {"stato": "errore", "importati": 0, "messaggio": str(errore)}
             if risultato["importati"] > 0:
-                self.manager._ricarica_vista_attiva()
+                with _LOCK_DATI:
+                    self.manager._ricarica_vista_attiva()
                 self.aggiorna_ui(mantieni_selezione=True)
             al_termine(risultato)
 
@@ -521,21 +527,20 @@ class MTGAEventApp:
         if not evento:
             return
         conferma = self._mostra_popup_custom(
-            self.root, "Elimina evento",
-            f"Vuoi eliminare definitivamente l'evento del {evento['data']} "
-            f"({evento['vittorie']}V – {evento['sconfitte']}S)?",
-            tipo="errore", chiedi_conferma=True, testo_conferma="Elimina"
+            self.root, t("popup_elimina_tit"),
+            t("popup_elimina_msg", data=evento["data"], v=evento["vittorie"], s=evento["sconfitte"]),
+            tipo="errore", chiedi_conferma=True, testo_conferma=t("btn_elimina")
         )
         if conferma:
             with _LOCK_DATI:
                 self.manager.elimina_evento(evento["file"], evento["indice"])
             self.aggiorna_ui()
-            self.avviso.mostra("Evento eliminato", Tema.ROSSO)
+            self.avviso.mostra(t("avviso_eliminato"), Tema.ROSSO)
 
     # =========================================================================
     # FINESTRE
     # =========================================================================
-    def _mostra_popup_custom(self, parent, titolo, messaggio, tipo="info", chiedi_conferma=False, testo_conferma="Conferma"):
+    def _mostra_popup_custom(self, parent, titolo, messaggio, tipo="info", chiedi_conferma=False, testo_conferma=None):
         """Messaggio centrato sulla finestra genitore. Restituisce True se confermato."""
         risposta = {"valore": False}
         popup = ui.Finestra(parent, self.anim, titolo, sfondo=Tema.SCHEDA)
@@ -559,10 +564,11 @@ class MTGAEventApp:
         fila.pack(anchor="e")
         if chiedi_conferma:
             ui.Bottone(
-                fila, self.anim, "Annulla", lambda: rispondi(False), sfondo=Tema.SCHEDA
+                fila, self.anim, t("btn_annulla"), lambda: rispondi(False), sfondo=Tema.SCHEDA
             ).pack(side=tk.LEFT, padx=(0, px(8)))
         btn_ok = ui.Bottone(
-            fila, self.anim, testo_conferma if chiedi_conferma else "OK", lambda: rispondi(True),
+            fila, self.anim, (testo_conferma or t("btn_ok")) if chiedi_conferma else t("btn_ok"),
+            lambda: rispondi(True),
             stile="pericolo" if chiedi_conferma and tipo == "errore" else "primario", sfondo=Tema.SCHEDA
         )
         btn_ok.pack(side=tk.LEFT)
@@ -575,7 +581,7 @@ class MTGAEventApp:
     def _apri_dialog_evento(self, evento_da_modificare=None):
         """Registra o modifica una run: si sceglie con un click oppure con i tasti numerici e Tab."""
         is_modifica = evento_da_modificare is not None
-        titolo = "Modifica evento" if is_modifica else "Nuovo evento"
+        titolo = t("dlg_modifica") if is_modifica else t("dlg_nuovo")
         dialog = ui.Finestra(self.root, self.anim, titolo, sfondo=Tema.SCHEDA)
         dialog.resizable(False, False)
         corpo = tk.Frame(dialog, bg=Tema.SCHEDA, padx=px(26), pady=px(22))
@@ -609,14 +615,14 @@ class MTGAEventApp:
 
         v0 = evento_da_modificare["vittorie"] if is_modifica else None
         s0 = evento_da_modificare["sconfitte"] if is_modifica else None
-        etichetta("Vittorie")
+        etichetta(t("dlg_vittorie"))
         sel_v = ui.Segmento(
             corpo, self.anim, [(i, str(i)) for i in range(8)], v0, cambia_vittorie,
             sfondo=Tema.SCHEDA, larghezza=44, altezza=44, dim=16, cifre=True,
             colori={i: Tema.ORO if i >= 6 else (Tema.VERDE if i >= 4 else Tema.ROSSO) for i in range(8)}
         )
         sel_v.pack(anchor="w")
-        etichetta("Sconfitte", 14)
+        etichetta(t("dlg_sconfitte"), 14)
         sel_s = ui.Segmento(
             corpo, self.anim, [(i, str(i)) for i in range(4)], s0, cambia_sconfitte,
             sfondo=Tema.SCHEDA, larghezza=44, altezza=44, dim=16, cifre=True
@@ -628,9 +634,9 @@ class MTGAEventApp:
             metodo_default = evento_da_modificare["metodo"]
         else:
             metodo_default = "gemme" if self.manager.saldo_gemme >= self.manager.costo_gemme else "oro"
-        etichetta("Ingresso pagato con", 14)
+        etichetta(t("dlg_ingresso"), 14)
         sel_metodo = ui.Segmento(
-            corpo, self.anim, [("oro", "Oro (2.500)"), ("gemme", "Gemme (375)")], metodo_default,
+            corpo, self.anim, [("oro", t("oro_2500")), ("gemme", t("gemme_375"))], metodo_default,
             sfondo=Tema.SCHEDA, larghezza=130, colori={"oro": Tema.ORO, "gemme": Tema.GEMMA}
         )
         sel_metodo.pack(anchor="w")
@@ -640,15 +646,15 @@ class MTGAEventApp:
 
         def aggiorna_premio():
             if sel_v.valore is None:
-                lbl_premio.configure(text="Scegli il risultato per vedere il premio.", fg=Tema.TESTO_3)
+                lbl_premio.configure(text=t("dlg_premio_vuoto"), fg=Tema.TESTO_3)
                 return
             gemme, buste, pip = self.manager.get_ricompensa_evento(sel_v.valore)
-            parti = [f"{gemme} gemme"]
+            parti = [f"{gemme} {t('dlg_gemme')}"]
             if buste:
-                parti.append("1 busta" if buste == 1 else f"{buste} buste")
+                parti.append(f"1 {t('busta')}" if buste == 1 else f"{buste} {t('buste')}")
             if pip:
-                parti.append(f"{pip} Play-In Point")
-            lbl_premio.configure(text="Premio: " + ", ".join(parti), fg=Tema.TESTO)
+                parti.append(f"{pip} {t('dlg_pip')}")
+            lbl_premio.configure(text=t("dlg_premio", parti=", ".join(parti)), fg=Tema.TESTO)
 
         def salva(_event=None):
             if dialog.in_chiusura:
@@ -656,14 +662,13 @@ class MTGAEventApp:
             v, s, metodo = sel_v.valore, sel_s.valore, sel_metodo.valore
             if v is None or s is None:
                 self._mostra_popup_custom(
-                    dialog, "Risultato incompleto", "Scegli sia le vittorie sia le sconfitte.", tipo="avviso")
+                    dialog, t("dlg_incompleto_tit"), t("dlg_incompleto_msg"), tipo="avviso")
                 return
             if not is_modifica and metodo == "gemme" and self.manager.saldo_gemme < self.manager.costo_gemme:
                 if not self._mostra_popup_custom(
-                    dialog, "Saldo gemme insufficiente",
-                    f"Hai solo {self.manager.saldo_gemme} gemme vinte dagli eventi (servono 375).\n"
-                    "Vuoi registrare comunque l'evento?",
-                    tipo="avviso", chiedi_conferma=True, testo_conferma="Registra"
+                    dialog, t("dlg_saldo_tit"),
+                    t("dlg_saldo_msg", g=self.manager.saldo_gemme),
+                    tipo="avviso", chiedi_conferma=True, testo_conferma=t("btn_registra")
                 ):
                     return
 
@@ -677,16 +682,16 @@ class MTGAEventApp:
             indice = self._indice_evento(evento_da_modificare) if is_modifica else 0
             if indice is not None and self.eventi:
                 self.tabella.evidenzia(indice)
-            self.avviso.mostra("Modifiche salvate" if is_modifica else "Evento salvato")
+            self.avviso.mostra(t("avviso_modificato") if is_modifica else t("avviso_salvato"))
             dialog.chiudi()
 
         fila = tk.Frame(corpo, bg=Tema.SCHEDA)
         fila.pack(fill=tk.X)
         ui.Bottone(
-            fila, self.anim, "Salva modifiche" if is_modifica else "Salva evento", salva,
+            fila, self.anim, t("btn_salva_mod") if is_modifica else t("btn_salva_nuovo"), salva,
             stile="primario", sfondo=Tema.SCHEDA
         ).pack(side=tk.RIGHT)
-        ui.Bottone(fila, self.anim, "Annulla", dialog.chiudi, sfondo=Tema.SCHEDA).pack(side=tk.RIGHT, padx=px(8))
+        ui.Bottone(fila, self.anim, t("btn_annulla"), dialog.chiudi, sfondo=Tema.SCHEDA).pack(side=tk.RIGHT, padx=px(8))
 
         aggiorna_premio()
         dialog.bind("<Return>", salva)
@@ -694,7 +699,7 @@ class MTGAEventApp:
 
     def _apri_dialog_simulazione(self):
         """Simulatore Monte Carlo con reinvestimento automatico delle gemme."""
-        sim = ui.Finestra(self.root, self.anim, "Simulatore Standard Event BO1", modale=False)
+        sim = ui.Finestra(self.root, self.anim, t("sim_titolo"), modale=False)
         sim.minsize(px(800), px(560))
         corpo = tk.Frame(sim, bg=Tema.SFONDO, padx=px(20), pady=px(18))
         corpo.pack(fill=tk.BOTH, expand=True)
@@ -710,46 +715,46 @@ class MTGAEventApp:
             campo_qta.seleziona()
 
         sel_modo = ui.Segmento(
-            comandi, self.anim, [("oro", "Oro iniziale"), ("eventi", "N° eventi")], "oro", cambia_modo,
-            larghezza=104, colori={"oro": Tema.ORO, "eventi": Tema.GEMMA}
+            comandi, self.anim, [("oro", t("sim_oro_iniz")), ("eventi", t("sim_n_eventi"))], "oro", cambia_modo,
+            larghezza=112, colori={"oro": Tema.ORO, "eventi": Tema.GEMMA}
         )
         sel_modo.pack(side=tk.LEFT)
         campo_qta = ui.Campo(comandi, self.anim, var_quantita, 104, Tema.SFONDO)
         campo_qta.pack(side=tk.LEFT, padx=(px(10), px(24)))
         tk.Label(
-            comandi, text="Win rate partite (%)", bg=Tema.SFONDO, fg=Tema.TESTO_2, font=font(13)
+            comandi, text=t("sim_wr_pct"), bg=Tema.SFONDO, fg=Tema.TESTO_2, font=font(13)
         ).pack(side=tk.LEFT, padx=(0, px(8)))
         ui.Campo(comandi, self.anim, var_wr, 76, Tema.SFONDO).pack(side=tk.LEFT)
 
         fila = tk.Frame(corpo, bg=Tema.SFONDO)
         fila.pack(fill=tk.X, pady=(0, px(10)))
         riquadri = self._crea_riquadri(fila, (
-            ("buste", "buste", "Buste", Tema.BUSTA),
-            ("gemme", "gemme", "Gemme rimaste", Tema.GEMMA),
-            ("pip", "pip", "Play-In Point", Tema.PIP),
-            ("oro", "oro", "Oro speso", Tema.ORO),
+            ("buste", "buste", t("sim_buste"), Tema.BUSTA),
+            ("gemme", "gemme", t("sim_gemme_rim"), Tema.GEMMA),
+            ("pip", "pip", t("sim_pip"), Tema.PIP),
+            ("oro", "oro", t("sim_oro_speso"), Tema.ORO),
         ))
 
         riepilogo = ui.Scheda(corpo, self.anim, height=px(98))
         riepilogo.pack(fill=tk.X, pady=(0, px(10)))
         riga_shop = riepilogo.create_text(
             px(18), px(24), anchor="w", font=font(14, True), fill=Tema.TESTO,
-            text="Scegli oro o numero di eventi, poi premi Simula."
+            text=t("sim_intro_1")
         )
         riga_media = riepilogo.create_text(
             px(18), px(50), anchor="w", font=font(13), fill=Tema.TESTO_2,
-            text="Il risultato è confrontato con la media di 500 simulazioni."
+            text=t("sim_intro_2")
         )
         riga_run = riepilogo.create_text(
             px(18), px(74), anchor="w", font=font(13), fill=Tema.TESTO_2,
-            text="Le gemme vinte vengono reinvestite in nuovi ingressi."
+            text=t("sim_intro_3")
         )
 
         scheda = ui.Scheda(corpo, self.anim)
         scheda.pack(fill=tk.BOTH, expand=True)
         tabella = ui.Tabella(
-            scheda, self.anim, [("Run", 0.8, "w", "testo")] + self.COLONNE[1:],
-            vuoto="Le run simulate compariranno qui."
+            scheda, self.anim, [(t("col_run"), 0.8, "w", "testo")] + self._colonne()[1:],
+            vuoto=t("sim_vuota")
         )
         tabella.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=px(8))
         stato = {"occupato": False}
@@ -761,39 +766,33 @@ class MTGAEventApp:
                 qta = int(var_quantita.get().strip().replace(".", "").replace(",", ""))
                 wr = float(var_wr.get().strip().replace(",", "."))
             except ValueError:
-                self._mostra_popup_custom(
-                    sim, "Valori non validi", "Inserisci un numero intero valido e una percentuale.", tipo="errore")
+                self._mostra_popup_custom(sim, t("sim_err_val_tit"), t("sim_err_val_msg"), tipo="errore")
                 return
             if not (0.0 <= wr <= 100.0):
-                self._mostra_popup_custom(
-                    sim, "Win rate non valido", "Il win rate deve essere compreso tra 0% e 100%.", tipo="avviso")
+                self._mostra_popup_custom(sim, t("sim_err_wr_tit"), t("sim_err_wr_msg"), tipo="avviso")
                 return
             modo = sel_modo.valore
             if modo == "oro":
                 if not (2500 <= qta <= 2000000):
-                    self._mostra_popup_custom(
-                        sim, "Oro fuori intervallo",
-                        "Inserisci un budget iniziale compreso tra 2.500 e 2.000.000 Oro.", tipo="avviso")
+                    self._mostra_popup_custom(sim, t("sim_err_oro_tit"), t("sim_err_oro_msg"), tipo="avviso")
                     return
                 parametri = {"oro_iniziale": qta}
             else:
                 if not (1 <= qta <= 5000):
-                    self._mostra_popup_custom(
-                        sim, "Eventi fuori intervallo",
-                        "Inserisci un numero di eventi compreso tra 1 e 5.000.", tipo="avviso")
+                    self._mostra_popup_custom(sim, t("sim_err_ev_tit"), t("sim_err_ev_msg"), tipo="avviso")
                     return
                 parametri = {"num_eventi": qta}
 
             stato["occupato"] = True
-            btn_simula.configura(testo="Simulo…", attivo=False)
+            btn_simula.configura(testo=t("btn_simulo"), attivo=False)
             ui.esegui_in_background(
                 sim, lambda: self.manager.simula_eventi(wr, cicli_media=500, **parametri), mostra)
 
         def mostra(res, errore):
             stato["occupato"] = False
-            btn_simula.configura(testo="Simula", attivo=True)
+            btn_simula.configura(testo=t("btn_simula_ok"), attivo=True)
             if errore is not None:
-                self._mostra_popup_custom(sim, "Simulazione non riuscita", str(errore), tipo="errore")
+                self._mostra_popup_custom(sim, t("sim_err_run_tit"), str(errore), tipo="errore")
                 return
 
             riquadri["buste"].imposta(res["tot_buste"])
@@ -806,31 +805,34 @@ class MTGAEventApp:
                 colore = Tema.VERDE
             else:
                 colore = Tema.ORO if diff == 0 else Tema.ROSSO
-            riepilogo.itemconfigure(riga_shop, fill=colore, text=(
-                f"{'+' if diff > 0 else ''}{diff} buste rispetto allo shop: {res['tot_buste']} vinte contro "
-                f"{res['buste_shop']} + {res['golden_pack_shop']} Golden Pack"
+            riepilogo.itemconfigure(riga_shop, fill=colore, text=t(
+                "sim_res_1",
+                diff=f"{'+' if diff > 0 else ''}{diff}",
+                vinte=res["tot_buste"], shop=res["buste_shop"], golden=res["golden_pack_shop"]
             ))
             m = res["media_diff_buste"]
             colore_media = Tema.VERDE if m > 0 else (Tema.ORO if m == 0 else Tema.ROSSO)
-            riepilogo.itemconfigure(riga_media, fill=colore_media, text=(
-                f"Media su {res['media_cicli']} simulazioni: {'+' if m > 0 else ''}{m} buste vs shop  "
-                f"({res['media_buste']} buste, ~{res['media_run']} run, ~{res['media_pip']} PIP, "
-                f"~{res['media_gemme_rimaste']} gemme)"
+            riepilogo.itemconfigure(riga_media, fill=colore_media, text=t(
+                "sim_res_2",
+                cicli=res["media_cicli"], diff=f"{'+' if m > 0 else ''}{m}",
+                buste=res["media_buste"], run=res["media_run"], pip=res["media_pip"], gemme=res["media_gemme_rimaste"]
             ))
-            resto = f", resto {ui.formatta(res['oro_rimanente'])} oro" if res["oro_rimanente"] > 0 else ""
-            riepilogo.itemconfigure(riga_run, text=(
-                f"{res['num_eventi']} run ({res['ingressi_oro']} oro, {res['ingressi_gemme']} gemme{resto})   "
-                f"Partite {res['wr_reale_partite']}% ({res['vittorie_partite']}V – {res['sconfitte_partite']}S)   "
-                f"Eventi {res['wr_eventi']}% ({res['eventi_vinti']}/{res['num_eventi']})   "
-                f"{res['ingressi_extra']} ingressi extra"
+            resto = t("sim_resto", oro=ui.formatta(res["oro_rimanente"])) if res["oro_rimanente"] > 0 else ""
+            riepilogo.itemconfigure(riga_run, text=t(
+                "sim_res_3",
+                n=res["num_eventi"], oro=res["ingressi_oro"], gemme=res["ingressi_gemme"], resto=resto,
+                wr=res["wr_reale_partite"], v=res["vittorie_partite"], s=res["sconfitte_partite"],
+                wre=res["wr_eventi"], ev=res["eventi_vinti"], extra=res["ingressi_extra"]
             ))
             tabella.imposta_righe([
                 self._riga_tabella(
-                    f"#{r['numero']}", r["vittorie"], r["sconfitte"], r["metodo"], r["gemme"], r["buste"], r["pip"]
+                    f"#{r['numero']}", r["vittorie"], r["sconfitte"],
+                    t("oro_2500") if r["metodo"] == "oro" else t("gemme_375"),
+                    r["gemme"], r["buste"], r["pip"]
                 ) for r in res["storico"]
             ], cascata=True)
 
-        btn_simula = ui.Bottone(comandi, self.anim, "Simula", esegui, stile="primario", margine=26)
+        btn_simula = ui.Bottone(comandi, self.anim, t("btn_simula_ok"), esegui, stile="primario", margine=26)
         btn_simula.pack(side=tk.RIGHT)
 
         sim.bind("<Return>", esegui)
