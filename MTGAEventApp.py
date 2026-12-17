@@ -391,10 +391,12 @@ class MTGAEventApp:
     # Colore di ogni classe economica (vedi EventManager.bilancio_evento)
     COLORI_CLASSE = {
         "perdita": Tema.ROSSO,
-        "intermedio": Tema.PIP,
+        "intermedio": Tema.ARANCIO,
         "profitto": Tema.VERDE,
-        "massimo": Tema.ORO,
+        "massimo": Tema.TROFEO,
     }
+    # Le run da 7 vittorie hanno anche la riga leggermente dorata e una stella
+    FONDO_MASSIMO = ui.mescola(Tema.SCHEDA, Tema.TROFEO, 0.11)
 
     @staticmethod
     def _num(n):
@@ -414,9 +416,10 @@ class MTGAEventApp:
         def premio(valore, colore_premio):
             return (f"+{valore}", colore_premio) if valore else ("–", Tema.TESTO_3)
 
+        massimo = b["classe"] == "massimo"
         celle = [
             (prima_cella, Tema.TESTO),
-            (f"{vittorie} – {sconfitte}", Tema.TESTO),
+            (f"{vittorie} – {sconfitte}  ★", Tema.TROFEO) if massimo else (f"{vittorie} – {sconfitte}", Tema.TESTO),
             (self._segno(b["netto_eq"]), colore),
             (t("oro_2500") if b["metodo"] == "oro" else t("gemme_375"), Tema.TESTO_2),
             premio(b["gemme"], Tema.GEMMA),
@@ -425,7 +428,10 @@ class MTGAEventApp:
         ]
         if mazzo is not None:
             celle.insert(3, (self._accorcia(mazzo), Tema.TESTO) if mazzo else ("–", Tema.TESTO_3))
-        return {"v": vittorie, "s": sconfitte, "colore": colore, "celle": celle}
+        riga = {"v": vittorie, "s": sconfitte, "colore": colore, "celle": celle}
+        if massimo:
+            riga["sfondo"] = self.FONDO_MASSIMO
+        return riga
 
     def aggiorna_ui(self, cascata=False, mantieni_selezione=False):
         """Sincronizza tutti i widget della grafica con i dati calcolati dal Manager."""
@@ -798,7 +804,8 @@ class MTGAEventApp:
     def _titolo_bilancio(self, b):
         if b["classe"] == "intermedio" and b["netto_eq"] == 0:
             return t("sp_h_pareggio")
-        return t("sp_h_" + b["classe"])
+        titolo = t("sp_h_" + b["classe"])
+        return f"★  {titolo}" if b["classe"] == "massimo" else titolo
 
     def _testo_bilancio(self, b):
         """Spiegazione in parole della singola run, costruita sui numeri effettivi."""
@@ -842,7 +849,7 @@ class MTGAEventApp:
         colore = self.COLORI_CLASSE[b["classe"]]
 
         def colore_segno(n):
-            return Tema.VERDE if n > 0 else (Tema.PIP if n == 0 else Tema.ROSSO)
+            return Tema.VERDE if n > 0 else (Tema.ARANCIO if n == 0 else Tema.ROSSO)
 
         finestra = ui.Finestra(parent, self.anim, t("sp_titolo"), sfondo=Tema.SCHEDA)
         finestra.resizable(False, False)

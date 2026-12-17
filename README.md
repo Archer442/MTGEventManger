@@ -11,7 +11,7 @@ Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.
   - *spendable currency* — gems received minus the entry cost (2,500 gold ≈ 500 gems): this is what funds the next entries;
   - *including packs* — the same, counting each pack at its store price (200 gems), only to compare profitability.
 
-  Colours: red = loss even counting packs · orange = break-even or positive only thanks to packs · green = the gems alone pay the entry back · gold = 7 wins. Play-In Points have no store price and are never converted.
+  Colours: red = loss even counting packs · orange = break-even or positive only thanks to packs · green = the gems alone pay the entry back · bright gold with ★ and a highlighted row = 7 wins. Play-In Points have no store price and are never converted.
 - **Stats by deck:** The **Decks** button shows runs, match win rate, events won, packs and gems for each deck, so you can see which deck is actually worth bringing to the event.
 - **Gem balance across months:** Gems won in one month and spent in the next are tracked correctly.
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (including Golden Pack progress).
