@@ -395,8 +395,6 @@ class MTGAEventApp:
         "profitto": Tema.VERDE,
         "massimo": Tema.TROFEO,
     }
-    # Le run da 7 vittorie hanno anche la riga leggermente dorata e una stella
-    FONDO_MASSIMO = ui.mescola(Tema.SCHEDA, Tema.TROFEO, 0.11)
 
     @staticmethod
     def _num(n):
@@ -428,10 +426,7 @@ class MTGAEventApp:
         ]
         if mazzo is not None:
             celle.insert(3, (self._accorcia(mazzo), Tema.TESTO) if mazzo else ("–", Tema.TESTO_3))
-        riga = {"v": vittorie, "s": sconfitte, "colore": colore, "celle": celle}
-        if massimo:
-            riga["sfondo"] = self.FONDO_MASSIMO
-        return riga
+        return {"v": vittorie, "s": sconfitte, "colore": colore, "celle": celle}
 
     def aggiorna_ui(self, cascata=False, mantieni_selezione=False):
         """Sincronizza tutti i widget della grafica con i dati calcolati dal Manager."""

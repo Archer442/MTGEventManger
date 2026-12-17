@@ -39,8 +39,8 @@ class Tema:
     PIP = "#FF9D5C"
     VERDE = "#4FD69C"
     ROSSO = "#FF7A7A"
-    # Bilancio delle run: arancione spento per "a metà", giallo oro acceso per il massimo
-    ARANCIO = "#E8803A"
+    # Bilancio delle run: arancione per "a metà", giallo oro acceso per il massimo
+    ARANCIO = "#FA9A4A"
     TROFEO = "#FFD84A"
 
 
@@ -1235,13 +1235,6 @@ class Tabella(Tela):
         ]
         slot = {"idx": None, "y": None, "fade": None, "testi": testi,
                 "img": self.create_image(0, 0, anchor="w", state="hidden"), "mostrato": False}
-        # Sfondo proprio della riga (es. run da 7 vittorie): sopra hover/selezione, sotto i testi
-        fondo = Rettangolo(self, px(8), Tema.SCHEDA, Tema.SCHEDA)
-        for item in fondo.tutti:
-            self.tag_raise(item, self._r_lampo.tutti[-1])
-            self.tag_lower(item, testi[0])
-        fondo.mostra(False)
-        slot["fondo"] = fondo
         if self._col_aiuto is not None and self.al_aiuto is not None:
             slot["aiuto"] = (
                 self.create_oval(0, 0, 0, 0, width=max(1, px(1)), fill="", state="hidden"),
@@ -1271,7 +1264,6 @@ class Tabella(Tela):
             if k not in visibili and slot["mostrato"]:
                 slot["mostrato"] = False
                 slot["idx"] = None
-                slot["fondo"].mostra(False)
                 for item in self._oggetti_slot(slot):
                     self.itemconfigure(item, state="hidden")
         self._disegna_evidenze()
@@ -1291,7 +1283,6 @@ class Tabella(Tela):
                 cx, r = self._centro_aiuto(), px(8)
                 self.coords(slot["aiuto"][0], cx - r, yc - r, cx + r, yc + r)
                 self.coords(slot["aiuto"][1], cx, yc)
-            slot["fondo"].posiziona(px(4), y + 1, self.winfo_width() - px(20), self.alt - 2)
             slot["y"] = y
         if nuovo or slot["fade"] != fade:
             for (testo, colore), item in zip(riga["celle"], slot["testi"]):
@@ -1337,20 +1328,14 @@ class Tabella(Tela):
             if i is None:
                 continue
             centro = i * self.alt + self.alt / 2
-            proprio = self.righe[i].get("sfondo")
             if i == sel:
                 sfondo = "#26304A"
             elif lampo_attivo and i == idx:
                 sfondo = colore_lampo
             elif self._hover_t > 0.02 and self._hover_y <= centro < self._hover_y + self.alt:
                 sfondo = colore_hover
-            elif proprio:
-                sfondo = mescola(Tema.SCHEDA, proprio, slot["fade"] or 0.0)
             else:
                 sfondo = Tema.SCHEDA
-            # Il fondo proprio si vede solo quando la riga non è selezionata o sotto il mouse
-            slot["fondo"].mostra(bool(proprio) and sfondo not in ("#26304A", colore_lampo, colore_hover))
-            slot["fondo"].colora(sfondo, Tema.SCHEDA)
             if slot["sfondo"] != sfondo:
                 slot["sfondo"] = sfondo
                 self._immagine_score(slot, self.righe[i], sfondo, slot["fade"])
