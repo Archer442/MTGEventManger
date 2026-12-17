@@ -992,6 +992,11 @@ class Tabella(Tela):
     # ---------- dati ----------
     def imposta_righe(self, righe, cascata=False, selezionata=None):
         self.righe = righe
+        if self._col_aiuto is not None:
+            # Il "?" va subito dopo il testo più largo della colonna, uguale per tutte le righe
+            misura = tkfont.Font(font=font(13, True))
+            self._largo_aiuto = max(
+                [misura.measure(r["celle"][self._col_aiuto][0]) for r in righe] + [px(40)])
         self._hover = None
         self._hover_t = 0.0
         for s in self._slot:
@@ -1101,7 +1106,7 @@ class Tabella(Tela):
     # ---------- pulsante "?" ----------
     def _centro_aiuto(self):
         """Ascissa del "?": subito dopo il testo della colonna di tipo "aiuto"."""
-        return self._x_col[self._col_aiuto] + px(58)
+        return self._x_col[self._col_aiuto] + getattr(self, "_largo_aiuto", px(40)) + px(16)
 
     def _aiuto_in(self, x, y):
         """Indice della riga se il puntatore è sul testo del bilancio o sul suo "?"."""

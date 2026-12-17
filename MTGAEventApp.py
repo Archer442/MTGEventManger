@@ -406,6 +406,13 @@ class MTGAEventApp:
     def _segno(cls, n):
         return f"+{cls._num(n)}" if n > 0 else (f"−{cls._num(n)}" if n < 0 else "0")
 
+    @staticmethod
+    def _parola_bilancio(b):
+        """Esito economico in una parola, per la colonna Bilancio (i numeri sono nel "?")."""
+        if b["classe"] == "intermedio" and b["netto_eq"] == 0:
+            return t("bil_pari")
+        return t("bil_" + b["classe"])
+
     def _riga_tabella(self, prima_cella, vittorie, sconfitte, metodo, mazzo=None):
         """Riga dello storico: il colore viene dal bilancio economico, non dal solo numero di vittorie."""
         b = self.manager.bilancio_evento(vittorie, metodo)
@@ -418,7 +425,7 @@ class MTGAEventApp:
         celle = [
             (prima_cella, Tema.TESTO),
             (f"{vittorie} – {sconfitte}  ★", Tema.TROFEO) if massimo else (f"{vittorie} – {sconfitte}", Tema.TESTO),
-            (self._segno(b["netto_eq"]), colore),
+            (self._parola_bilancio(b), colore),
             (t("oro_2500") if b["metodo"] == "oro" else t("gemme_375"), Tema.TESTO_2),
             premio(b["gemme"], Tema.GEMMA),
             premio(b["buste"], Tema.BUSTA),
@@ -745,7 +752,7 @@ class MTGAEventApp:
                 parti.append(f"{b['pip']} {t('dlg_pip')}")
             lbl_premio.configure(text=t("dlg_premio", parti=", ".join(parti)), fg=Tema.TESTO)
             colore = self.COLORI_CLASSE[b["classe"]]
-            lbl_bilancio.configure(text=t("dlg_bilancio", s=self._segno(b["netto_eq"])), fg=colore)
+            lbl_bilancio.configure(text=t("dlg_bilancio", s=self._parola_bilancio(b)), fg=colore)
             lbl_classe.configure(text=self._titolo_bilancio(b), fg=colore)
 
         def salva(_event=None):
