@@ -473,8 +473,8 @@ def icona(tipo, lato, sfondo):
 
 
 @lru_cache(maxsize=600)
-def striscia_score(vittorie, sconfitte, sfondo, passo_fade):
-    """Sette pallini per le vittorie e tre per le sconfitte."""
+def striscia_score(vittorie, sconfitte, sfondo, passo_fade, colore_vittorie=None):
+    """Sette pallini per le vittorie e tre per le sconfitte (le vittorie nel colore indicato)."""
     d, gap = px(8), px(4)
     stacco = px(8)
     w = 10 * d + 9 * gap + stacco
@@ -483,7 +483,10 @@ def striscia_score(vittorie, sconfitte, sfondo, passo_fade):
         x = i * (d + gap) + (stacco if i >= 7 else 0)
         if i < 7:
             pieno = i < vittorie
-            colore = (Tema.ORO if vittorie >= 6 else Tema.VERDE) if pieno else Tema.PISTA
+            if not pieno:
+                colore = Tema.PISTA
+            else:
+                colore = colore_vittorie or (Tema.ORO if vittorie >= 6 else Tema.VERDE)
         else:
             colore = Tema.ROSSO if i - 7 < sconfitte else Tema.PISTA
         forme.append((_cerchio(x + d / 2, d / 2, d / 2, 20), mescola(sfondo, colore, passo_fade / 4)))
@@ -913,11 +916,13 @@ class Riquadro(Scheda):
 class Tabella(Tela):
     """Tabella con scorrimento al pixel. Disegna solo le righe visibili, quindi regge migliaia di run.
 
-    Ogni riga è un dizionario: {"v": vittorie, "s": sconfitte, "celle": [(testo, colore), ...]}.
+    Ogni riga è un dizionario: {"v": vittorie, "s": sconfitte, "celle": [(testo, colore), ...]},
+    con "colore" facoltativo per i pallini delle vittorie.
     La colonna di tipo "score" mostra i pallini e usa il testo della propria cella.
+    La colonna di tipo "aiuto" mostra accanto al testo un piccolo "?" che chiama al_aiuto(indice).
     """
 
-    def __init__(self, parent, anim, colonne, vuoto, al_cambio=None, al_doppio=None, al_canc=None):
+    def __init__(self, parent, anim, colonne, vuoto, al_cambio=None, al_doppio=None, al_canc=None, al_aiuto=None):
         super().__init__(parent, anim, Tema.SCHEDA, height=px(120), takefocus=1)
         self.colonne = colonne  # (titolo, peso, allineamento, tipo)
         self.righe = []
@@ -925,6 +930,9 @@ class Tabella(Tela):
         self.al_cambio = al_cambio
         self.al_doppio = al_doppio
         self.al_canc = al_canc
+        self.al_aiuto = al_aiuto
+        self._col_aiuto = next((i for i, c in enumerate(colonne) if c[3] == "aiuto"), None)
+        self._aiuto_sotto = None
 
         self.alt = px(40)
         self.testa = px(34)
@@ -976,6 +984,7 @@ class Tabella(Tela):
         self.bind("<Escape>", lambda _e: self.seleziona(None))
         self.bind("<Return>", lambda _e: self._attiva(self.al_doppio))
         self.bind("<Delete>", lambda _e: self._attiva(self.al_canc))
+        self.bind("<question>", lambda _e: self._apri_aiuto(self.selezionata))
 
     # ---------- dati ----------
     def imposta_righe(self, righe, cascata=False, selezionata=None):
@@ -1079,10 +1088,48 @@ class Tabella(Tela):
         self._mouse = (e.x, e.y)
         self._imposta_barra(e.x > self.winfo_width() - px(16))
         self._imposta_hover(self._riga_sotto(e.x, e.y))
+        self._imposta_aiuto_sotto(self._aiuto_in(e.x, e.y))
 
     def _su_uscita(self, _e):
         self._mouse = None
         self._imposta_hover(None)
+        self._imposta_aiuto_sotto(None)
+
+    # ---------- pulsante "?" ----------
+    def _centro_aiuto(self):
+        """Ascissa del "?": subito dopo il testo della colonna di tipo "aiuto"."""
+        return self._x_col[self._col_aiuto] + px(58)
+
+    def _aiuto_in(self, x, y):
+        """Indice della riga se il puntatore è sul testo del bilancio o sul suo "?"."""
+        if self._col_aiuto is None or self.al_aiuto is None or not self._x_col:
+            return None
+        if not (self._x_col[self._col_aiuto] - px(4) <= x <= self._centro_aiuto() + px(12)):
+            return None
+        return self._riga_sotto(x, y)
+
+    def _imposta_aiuto_sotto(self, i):
+        if i == self._aiuto_sotto:
+            return
+        self._aiuto_sotto = i
+        self.configure(cursor="hand2" if i is not None else "")
+        for slot in self._slot:
+            self._colora_aiuto(slot)
+
+    def _colora_aiuto(self, slot):
+        if "aiuto" not in slot or slot["idx"] is None:
+            return
+        cerchio, segno = slot["aiuto"]
+        fade = slot["fade"] or 0.0
+        acceso = slot["idx"] == self._aiuto_sotto
+        self.itemconfigure(
+            cerchio, outline=mescola(Tema.SCHEDA, Tema.TESTO_2 if acceso else "#3F4A60", fade),
+            fill=mescola(Tema.SCHEDA, Tema.CONTROLLO_HOVER, fade) if acceso else "")
+        self.itemconfigure(segno, fill=mescola(Tema.SCHEDA, Tema.TESTO if acceso else Tema.TESTO_3, fade))
+
+    def _apri_aiuto(self, i):
+        if self.al_aiuto is not None and i is not None and 0 <= i < len(self.righe):
+            self.al_aiuto(i)
 
     def _imposta_barra(self, accesa):
         arrivo = 1.0 if accesa or self._presa is not None else 0.0
@@ -1126,6 +1173,8 @@ class Tabella(Tela):
         i = self._riga_sotto(e.x, e.y)
         if i is not None:
             self.seleziona(i)
+            if self._aiuto_in(e.x, e.y) is not None:
+                self._apri_aiuto(i)
 
     def _su_trascina(self, e):
         if self._presa is None:
@@ -1177,9 +1226,21 @@ class Tabella(Tela):
         self._disegna()
 
     def _crea_slot(self):
-        testi = [self.create_text(0, 0, anchor=c[2], font=font(13, c[3] == "score"), state="hidden") for c in self.colonne]
-        return {"idx": None, "y": None, "fade": None, "testi": testi,
+        testi = [
+            self.create_text(0, 0, anchor=c[2], font=font(13, c[3] in ("score", "aiuto")), state="hidden")
+            for c in self.colonne
+        ]
+        slot = {"idx": None, "y": None, "fade": None, "testi": testi,
                 "img": self.create_image(0, 0, anchor="w", state="hidden"), "mostrato": False}
+        if self._col_aiuto is not None and self.al_aiuto is not None:
+            slot["aiuto"] = (
+                self.create_oval(0, 0, 0, 0, width=max(1, px(1)), fill="", state="hidden"),
+                self.create_text(0, 0, text="?", font=font(11, True), state="hidden"),
+            )
+        return slot
+
+    def _oggetti_slot(self, slot):
+        return slot["testi"] + [slot["img"]] + list(slot.get("aiuto", ()))
 
     def _disegna(self):
         if not self._x_col:
@@ -1200,7 +1261,7 @@ class Tabella(Tela):
             if k not in visibili and slot["mostrato"]:
                 slot["mostrato"] = False
                 slot["idx"] = None
-                for item in slot["testi"] + [slot["img"]]:
+                for item in self._oggetti_slot(slot):
                     self.itemconfigure(item, state="hidden")
         self._disegna_evidenze()
         self._disegna_barra()
@@ -1215,6 +1276,10 @@ class Tabella(Tela):
                 self.coords(item, x + (largo_striscia if tipo == "score" else 0), yc)
                 if tipo == "score":
                     self.coords(slot["img"], x, yc)
+            if "aiuto" in slot:
+                cx, r = self._centro_aiuto(), px(8)
+                self.coords(slot["aiuto"][0], cx - r, yc - r, cx + r, yc + r)
+                self.coords(slot["aiuto"][1], cx, yc)
             slot["y"] = y
         if nuovo or slot["fade"] != fade:
             for (testo, colore), item in zip(riga["celle"], slot["testi"]):
@@ -1222,11 +1287,15 @@ class Tabella(Tela):
             sfondo = "#26304A" if i == self.selezionata else Tema.SCHEDA
             self._immagine_score(slot, riga, sfondo, fade)
             slot["fade"], slot["idx"], slot["sfondo"], slot["mostrato"] = fade, i, sfondo, True
+            if "aiuto" in slot:
+                for item in slot["aiuto"]:
+                    self.itemconfigure(item, state="normal")
+                self._colora_aiuto(slot)
 
     def _immagine_score(self, slot, riga, sfondo, fade):
         if not any(c[3] == "score" for c in self.colonne):
             return
-        slot["ref"] = striscia_score(riga["v"], riga["s"], sfondo, round(fade * 4))
+        slot["ref"] = striscia_score(riga["v"], riga["s"], sfondo, round(fade * 4), riga.get("colore"))
         self.itemconfigure(slot["img"], image=slot["ref"], state="normal")
 
     def _disegna_evidenze(self):

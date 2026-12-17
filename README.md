@@ -7,6 +7,11 @@ Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.
 
 ## Features
 - **Automatic log import:** Reads MTGA's `Player.log` in the background (while the app is open) and imports completed Standard Event BO1 runs with their entry currency (Gold or Gems), the deck you played and the rewards.
+- **Economic result of every run:** each run is classified by what it actually earned, taking the entry currency into account (a 3-3 paid with Gems is not the same as a 3-3 paid with Gold). Click the **?** next to the balance to see what you spent, what you received (gems, packs, Play-In Points) and both balances:
+  - *spendable currency* — gems received minus the entry cost (2,500 gold ≈ 500 gems): this is what funds the next entries;
+  - *including packs* — the same, counting each pack at its store price (200 gems), only to compare profitability.
+
+  Colours: red = loss even counting packs · orange = break-even or positive only thanks to packs · green = the gems alone pay the entry back · gold = 7 wins. Play-In Points have no store price and are never converted.
 - **Stats by deck:** The **Decks** button shows runs, match win rate, events won, packs and gems for each deck, so you can see which deck is actually worth bringing to the event.
 - **Gem balance across months:** Gems won in one month and spent in the next are tracked correctly.
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (including Golden Pack progress).

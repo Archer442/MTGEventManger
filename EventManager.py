@@ -284,6 +284,59 @@ class EventManager:
         saldo = self.saldo_gemme if saldo is None else saldo
         return max(0, saldo) // self.costo_gemme
 
+    # =========================================================================
+    # BILANCIO ECONOMICO DI UNA RUN
+    # =========================================================================
+    # Riferimento dello store: 1 busta = 1.000 oro = 200 gemme (quindi 1.000 oro = 200 gemme)
+    valore_busta_gemme = 200
+
+    def costo_in_gemme(self, metodo):
+        """Costo d'ingresso espresso in gemme: 375 se pagato in gemme, 2.500 oro = 500 se pagato in oro."""
+        if metodo == "gemme":
+            return self.costo_gemme
+        return self.costo_oro * self.valore_busta_gemme // self.costo_busta_shop
+
+    def bilancio_evento(self, vittorie, metodo):
+        """
+        Bilancio di una run, tenendo separate le risorse:
+        - liquido_eq: gemme ricevute meno il costo d'ingresso in gemme (la valuta che finanzia nuovi ingressi)
+        - netto_eq: come sopra, ma contando anche le buste al prezzo dello store (solo per confronto:
+          le buste non diventano gemme e non entrano nel saldo)
+        I Play-In Point non hanno un prezzo nello store e restano fuori dal valore.
+        Classe: 'massimo' (7 vittorie), 'perdita' (netto < 0), 'profitto' (le gemme ripagano da sole
+        l'ingresso), 'intermedio' (in pari o in attivo solo grazie alle buste).
+        """
+        gemme, buste, pip = self.get_ricompensa_evento(vittorie)
+        costo_eq = self.costo_in_gemme(metodo)
+        valore_buste = buste * self.valore_busta_gemme
+        netto = gemme + valore_buste - costo_eq
+        liquido = gemme - costo_eq
+
+        if vittorie >= max(self.ricompense):
+            classe = "massimo"
+        elif netto < 0:
+            classe = "perdita"
+        elif liquido >= 0:
+            classe = "profitto"
+        else:
+            classe = "intermedio"
+
+        return {
+            "vittorie": vittorie,
+            "metodo": "gemme" if metodo == "gemme" else "oro",
+            "costo_oro": self.costo_oro if metodo != "gemme" else 0,
+            "costo_gemme": self.costo_gemme if metodo == "gemme" else 0,
+            "costo_eq": costo_eq,
+            "gemme": gemme,
+            "buste": buste,
+            "pip": pip,
+            "valore_buste_eq": valore_buste,
+            "valore_eq": gemme + valore_buste,
+            "liquido_eq": liquido,
+            "netto_eq": netto,
+            "classe": classe,
+        }
+
     def saldo_gemme_complessivo(self):
         """Gemme vinte meno gemme spese su TUTTI i mesi: le gemme non si azzerano a inizio mese."""
         saldo = 0

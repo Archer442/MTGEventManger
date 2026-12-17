@@ -214,7 +214,7 @@ class MTGAEventApp:
         colonne = [
             (t("col_data"), 1.0, "w", "testo"),
             (t("col_score"), 2.0, "w", "score"),
-            (t("col_esito"), 0.8, "w", "testo"),
+            (t("col_bilancio"), 0.9, "w", "aiuto"),
             (t("col_mazzo"), 1.8, "w", "testo"),
             (t("col_ingresso"), 1.1, "w", "testo"),
             (t("col_gemme"), 0.7, "e", "testo"),
@@ -361,7 +361,8 @@ class MTGAEventApp:
         self.tabella = ui.Tabella(
             storico, self.anim, self._colonne(),
             vuoto=t("tab_vuota"),
-            al_cambio=self._su_selezione, al_doppio=self._modifica_selezionato, al_canc=self._elimina_selezionato
+            al_cambio=self._su_selezione, al_doppio=self._modifica_selezionato, al_canc=self._elimina_selezionato,
+            al_aiuto=lambda i: self._spiega_evento(self.eventi[i])
         )
         self.tabella.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=(0, px(10)))
         self.avviso = ui.Avviso(storico, self.anim)
@@ -387,14 +388,28 @@ class MTGAEventApp:
     def _accorcia(testo, massimo=26):
         return testo if len(testo) <= massimo else testo[:massimo - 1].rstrip() + "…"
 
+    # Colore di ogni classe economica (vedi EventManager.bilancio_evento)
+    COLORI_CLASSE = {
+        "perdita": Tema.ROSSO,
+        "intermedio": Tema.PIP,
+        "profitto": Tema.VERDE,
+        "massimo": Tema.ORO,
+    }
+
+    @staticmethod
+    def _num(n):
+        """Numero con separatore delle migliaia della lingua attiva (2.500 / 2,500)."""
+        testo = f"{abs(int(n)):,}"
+        return testo if i18n.lingua() == "en" else testo.replace(",", ".")
+
     @classmethod
-    def _riga_tabella(cls, prima_cella, vittorie, sconfitte, metodo, gemme, buste, pip, mazzo=None):
-        if vittorie >= 6:
-            colore = Tema.ORO
-        elif vittorie >= 4:
-            colore = Tema.VERDE
-        else:
-            colore = Tema.ROSSO
+    def _segno(cls, n):
+        return f"+{cls._num(n)}" if n > 0 else (f"−{cls._num(n)}" if n < 0 else "0")
+
+    def _riga_tabella(self, prima_cella, vittorie, sconfitte, metodo, mazzo=None):
+        """Riga dello storico: il colore viene dal bilancio economico, non dal solo numero di vittorie."""
+        b = self.manager.bilancio_evento(vittorie, metodo)
+        colore = self.COLORI_CLASSE[b["classe"]]
 
         def premio(valore, colore_premio):
             return (f"+{valore}", colore_premio) if valore else ("–", Tema.TESTO_3)
@@ -402,15 +417,15 @@ class MTGAEventApp:
         celle = [
             (prima_cella, Tema.TESTO),
             (f"{vittorie} – {sconfitte}", Tema.TESTO),
-            (t("esito_vinto") if vittorie >= 4 else t("esito_perso"), colore),
-            (metodo, Tema.TESTO_2),
-            premio(gemme, Tema.GEMMA),
-            premio(buste, Tema.BUSTA),
-            premio(pip, Tema.PIP),
+            (self._segno(b["netto_eq"]), colore),
+            (t("oro_2500") if b["metodo"] == "oro" else t("gemme_375"), Tema.TESTO_2),
+            premio(b["gemme"], Tema.GEMMA),
+            premio(b["buste"], Tema.BUSTA),
+            premio(b["pip"], Tema.PIP),
         ]
         if mazzo is not None:
-            celle.insert(3, (cls._accorcia(mazzo), Tema.TESTO) if mazzo else ("–", Tema.TESTO_3))
-        return {"v": vittorie, "s": sconfitte, "celle": celle}
+            celle.insert(3, (self._accorcia(mazzo), Tema.TESTO) if mazzo else ("–", Tema.TESTO_3))
+        return {"v": vittorie, "s": sconfitte, "colore": colore, "celle": celle}
 
     def aggiorna_ui(self, cascata=False, mantieni_selezione=False):
         """Sincronizza tutti i widget della grafica con i dati calcolati dal Manager."""
@@ -459,9 +474,7 @@ class MTGAEventApp:
         self.tabella.imposta_righe(
             [
                 self._riga_tabella(
-                    ev["data"], ev["vittorie"], ev["sconfitte"],
-                    t("oro_2500") if ev["metodo"] == "oro" else t("gemme_375"),
-                    *m.get_ricompensa_evento(ev["vittorie"]), mazzo=ev["mazzo"]
+                    ev["data"], ev["vittorie"], ev["sconfitte"], ev["metodo"], mazzo=ev["mazzo"]
                 ) for ev in self.eventi
             ],
             cascata=cascata,
@@ -663,11 +676,20 @@ class MTGAEventApp:
 
         v0 = evento_da_modificare["vittorie"] if is_modifica else None
         s0 = evento_da_modificare["sconfitte"] if is_modifica else None
+        if is_modifica:
+            metodo_default = evento_da_modificare["metodo"]
+        else:
+            metodo_default = "gemme" if self.saldo_gemme >= self.manager.costo_gemme else "oro"
+
+        def colori_vittorie(metodo):
+            """Ogni numero di vittorie prende il colore del suo bilancio con la valuta scelta."""
+            return {i: self.COLORI_CLASSE[self.manager.bilancio_evento(i, metodo)["classe"]] for i in range(8)}
+
         etichetta(t("dlg_vittorie"))
         sel_v = ui.Segmento(
             corpo, self.anim, [(i, str(i)) for i in range(8)], v0, cambia_vittorie,
             sfondo=Tema.SCHEDA, larghezza=44, altezza=44, dim=16, cifre=True,
-            colori={i: Tema.ORO if i >= 6 else (Tema.VERDE if i >= 4 else Tema.ROSSO) for i in range(8)}
+            colori=colori_vittorie(metodo_default)
         )
         sel_v.pack(anchor="w")
         etichetta(t("dlg_sconfitte"), 14)
@@ -678,14 +700,15 @@ class MTGAEventApp:
         sel_s.imposta(s0, disabilitate=sconfitte_impossibili(v0))
         sel_s.pack(anchor="w")
 
-        if is_modifica:
-            metodo_default = evento_da_modificare["metodo"]
-        else:
-            metodo_default = "gemme" if self.saldo_gemme >= self.manager.costo_gemme else "oro"
+        def cambia_metodo(metodo):
+            sel_v._colori = colori_vittorie(metodo)
+            sel_v._disegna()
+            aggiorna_premio()
+
         etichetta(t("dlg_ingresso"), 14)
         sel_metodo = ui.Segmento(
             corpo, self.anim, [("oro", t("oro_2500")), ("gemme", t("gemme_375"))], metodo_default,
-            sfondo=Tema.SCHEDA, larghezza=130, colori={"oro": Tema.ORO, "gemme": Tema.GEMMA}
+            cambia_metodo, sfondo=Tema.SCHEDA, larghezza=130, colori={"oro": Tema.ORO, "gemme": Tema.GEMMA}
         )
         sel_metodo.pack(anchor="w")
 
@@ -701,19 +724,28 @@ class MTGAEventApp:
         ).pack(anchor="w")
 
         lbl_premio = tk.Label(corpo, bg=Tema.SCHEDA, font=font(13), padx=0)
-        lbl_premio.pack(anchor="w", pady=(px(18), px(18)))
+        lbl_premio.pack(anchor="w", pady=(px(18), 0))
+        lbl_bilancio = tk.Label(corpo, bg=Tema.SCHEDA, font=font(13, True), padx=0)
+        lbl_bilancio.pack(anchor="w", pady=(px(2), 0))
+        lbl_classe = tk.Label(corpo, bg=Tema.SCHEDA, font=font(12), fg=Tema.TESTO_2, padx=0)
+        lbl_classe.pack(anchor="w", pady=(0, px(18)))
 
         def aggiorna_premio():
             if sel_v.valore is None:
                 lbl_premio.configure(text=t("dlg_premio_vuoto"), fg=Tema.TESTO_3)
+                lbl_bilancio.configure(text="")
+                lbl_classe.configure(text="")
                 return
-            gemme, buste, pip = self.manager.get_ricompensa_evento(sel_v.valore)
-            parti = [f"{gemme} {t('dlg_gemme')}"]
-            if buste:
-                parti.append(f"1 {t('busta')}" if buste == 1 else f"{buste} {t('buste')}")
-            if pip:
-                parti.append(f"{pip} {t('dlg_pip')}")
+            b = self.manager.bilancio_evento(sel_v.valore, sel_metodo.valore)
+            parti = [f"{b['gemme']} {t('dlg_gemme')}"]
+            if b["buste"]:
+                parti.append(self._parola_buste(b["buste"]))
+            if b["pip"]:
+                parti.append(f"{b['pip']} {t('dlg_pip')}")
             lbl_premio.configure(text=t("dlg_premio", parti=", ".join(parti)), fg=Tema.TESTO)
+            colore = self.COLORI_CLASSE[b["classe"]]
+            lbl_bilancio.configure(text=t("dlg_bilancio", s=self._segno(b["netto_eq"])), fg=colore)
+            lbl_classe.configure(text=self._titolo_bilancio(b), fg=colore)
 
         def salva(_event=None):
             if dialog.in_chiusura:
@@ -756,6 +788,133 @@ class MTGAEventApp:
         aggiorna_premio()
         dialog.bind("<Return>", salva)
         dialog.apri(sel_v)
+
+    # =========================================================================
+    # SPIEGAZIONE DEL BILANCIO DI UNA RUN (pulsante "?")
+    # =========================================================================
+    def _parola_buste(self, n):
+        return f"{n} {t('busta') if n == 1 else t('buste')}"
+
+    def _titolo_bilancio(self, b):
+        if b["classe"] == "intermedio" and b["netto_eq"] == 0:
+            return t("sp_h_pareggio")
+        return t("sp_h_" + b["classe"])
+
+    def _testo_bilancio(self, b):
+        """Spiegazione in parole della singola run, costruita sui numeri effettivi."""
+        g, costo, buste = b["gemme"], b["costo_eq"], b["buste"]
+        recuperato = round(g / costo * 100)
+        frasi = []
+        if b["metodo"] == "gemme":
+            frasi.append(t("sp_g_rec", c=self._num(costo), g=self._num(g)))
+            if b["liquido_eq"] >= 0:
+                frasi.append(t("sp_g_avanzo", a=self._num(b["liquido_eq"])))
+            else:
+                frasi.append(t("sp_g_manca", m=self._num(-b["liquido_eq"])))
+        else:
+            frasi.append(t("sp_o_rec", o=self._num(b["costo_oro"]), c=self._num(costo), g=self._num(g)))
+            frasi.append(t("sp_o_basta" if g >= self.manager.costo_gemme else "sp_o_nonbasta",
+                           c=self._num(self.manager.costo_gemme)))
+            if b["liquido_eq"] >= 0:
+                frasi.append(t("sp_o_pari", g=self._num(g), o=self._num(b["costo_oro"])))
+            else:
+                manca = -b["liquido_eq"]
+                frasi.append(t("sp_o_manca", p=recuperato, m=self._num(manca), g=self._num(g), c=self._num(costo),
+                               mo=self._num(manca * self.manager.costo_oro // costo)))
+
+        netto = b["netto_eq"]
+        if buste:
+            chiave = "sp_b_pos" if netto > 0 else ("sp_b_pari" if netto == 0 else "sp_b_neg")
+            frasi.append(t(chiave, buste=self._parola_buste(buste), v=self._num(b["valore_buste_eq"]),
+                           n=self._num(netto)))
+            if b["liquido_eq"] < 0:
+                frasi.append(t("sp_b_nota"))
+        elif netto < 0:
+            frasi.append(t("sp_b_nessuna", n=self._num(netto)))
+        if b["pip"]:
+            frasi.append(t("sp_pip", n=b["pip"]))
+        return " ".join(frasi)
+
+    def _spiega_evento(self, evento, parent=None):
+        """Finestra con costo, ricompense e i due bilanci (valuta spendibile e con le buste) di una run."""
+        parent = parent or self.root
+        b = self.manager.bilancio_evento(evento["vittorie"], evento["metodo"])
+        colore = self.COLORI_CLASSE[b["classe"]]
+
+        def colore_segno(n):
+            return Tema.VERDE if n > 0 else (Tema.PIP if n == 0 else Tema.ROSSO)
+
+        finestra = ui.Finestra(parent, self.anim, t("sp_titolo"), sfondo=Tema.SCHEDA)
+        finestra.resizable(False, False)
+        corpo = tk.Frame(finestra, bg=Tema.SCHEDA, padx=px(26), pady=px(22))
+        corpo.pack(fill=tk.BOTH, expand=True)
+        larghezza = px(470)
+
+        tk.Label(corpo, text=t("sp_titolo"), bg=Tema.SCHEDA, fg=Tema.TESTO, font=font(18, True),
+                 padx=0).pack(anchor="w")
+        dettagli = [f"{evento['vittorie']} – {evento['sconfitte']}", evento.get("data", "")]
+        if evento.get("mazzo"):
+            dettagli.append(evento["mazzo"])
+        tk.Label(corpo, text="  ·  ".join(d for d in dettagli if d), bg=Tema.SCHEDA, fg=Tema.TESTO_2,
+                 font=font(13), padx=0).pack(anchor="w", pady=(px(2), px(12)))
+        tk.Label(corpo, text=self._titolo_bilancio(b), bg=Tema.SCHEDA, fg=colore, font=font(15, True),
+                 padx=0).pack(anchor="w", pady=(0, px(10)))
+
+        griglia = tk.Frame(corpo, bg=Tema.SCHEDA)
+        griglia.pack(fill=tk.X)
+        griglia.columnconfigure(1, weight=1)
+        riga = [0]
+
+        def sezione(titolo):
+            tk.Label(griglia, text=titolo.upper(), bg=Tema.SCHEDA, fg=Tema.TESTO_3, font=font(11, True),
+                     padx=0).grid(row=riga[0], column=0, columnspan=2, sticky="w",
+                                  pady=(px(10) if riga[0] else 0, px(3)))
+            riga[0] += 1
+
+        def voce(etichetta, valore, colore_valore=Tema.TESTO):
+            tk.Label(griglia, text=etichetta, bg=Tema.SCHEDA, fg=Tema.TESTO_2, font=font(13),
+                     padx=0).grid(row=riga[0], column=0, sticky="w", pady=px(1))
+            tk.Label(griglia, text=valore, bg=Tema.SCHEDA, fg=colore_valore, font=font(13, True),
+                     padx=0).grid(row=riga[0], column=1, sticky="e", padx=(px(24), 0), pady=px(1))
+            riga[0] += 1
+
+        sezione(t("sp_speso"))
+        if b["metodo"] == "gemme":
+            voce(t("sp_ingresso"), t("sp_ing_gemme", g=self._num(b["costo_gemme"])), Tema.GEMMA)
+        else:
+            voce(t("sp_ingresso"), t("sp_ing_oro", o=self._num(b["costo_oro"]), g=self._num(b["costo_eq"])),
+                 Tema.ORO)
+
+        sezione(t("sp_ricevuto"))
+        voce(t("sp_gemme"), t("sp_val_gemme", g=self._num(b["gemme"])), Tema.GEMMA)
+        if b["buste"]:
+            voce(t("sp_buste"), t("sp_val_buste", buste=self._parola_buste(b["buste"]),
+                                  v=self._num(b["valore_buste_eq"])), Tema.BUSTA)
+        else:
+            voce(t("sp_buste"), t("sp_nessuna"), Tema.TESTO_3)
+        if b["pip"]:
+            voce(t("sp_pip_lbl"), t("sp_val_pip", n=b["pip"]), Tema.PIP)
+        else:
+            voce(t("sp_pip_lbl"), t("sp_nessuna"), Tema.TESTO_3)
+
+        sezione(t("sp_bilancio"))
+        recuperato = round(b["gemme"] / b["costo_eq"] * 100)
+        if b["metodo"] == "oro":
+            voce(t("sp_movimenti"), t("sp_mov", o=self._num(b["costo_oro"]), g=self._num(b["gemme"])), Tema.TESTO)
+        voce(t("sp_liquido"), t("sp_liq" if b["metodo"] == "gemme" else "sp_liq_eq",
+                                s=self._segno(b["liquido_eq"]), p=recuperato),
+             colore_segno(b["liquido_eq"]))
+        voce(t("sp_netto"), t("sp_netto_val", s=self._segno(b["netto_eq"])), colore_segno(b["netto_eq"]))
+
+        tk.Label(corpo, text=self._testo_bilancio(b), bg=Tema.SCHEDA, fg=Tema.TESTO, font=font(13),
+                 justify="left", wraplength=larghezza, padx=0).pack(anchor="w", pady=(px(16), px(10)))
+        tk.Label(corpo, text=t("sp_nota"), bg=Tema.SCHEDA, fg=Tema.TESTO_3, font=font(11),
+                 justify="left", wraplength=larghezza, padx=0).pack(anchor="w", pady=(0, px(16)))
+
+        btn = ui.Bottone(corpo, self.anim, t("btn_ok"), finestra.chiudi, stile="primario", sfondo=Tema.SCHEDA)
+        btn.pack(anchor="e")
+        finestra.bind("<Return>", lambda _e: finestra.chiudi())
+        finestra.apri(btn)
 
     def _apri_riepilogo_mazzi(self):
         """Statistiche per mazzo nel periodo mostrato (mese o lifetime)."""
@@ -862,12 +1021,19 @@ class MTGAEventApp:
 
         scheda = ui.Scheda(corpo, self.anim)
         scheda.pack(fill=tk.BOTH, expand=True)
+        stato = {"occupato": False, "storico": []}
+
+        def spiega_run(i):
+            r = stato["storico"][i]
+            self._spiega_evento(
+                {"data": f"Run #{r['numero']}", "vittorie": r["vittorie"], "sconfitte": r["sconfitte"],
+                 "metodo": r["metodo"]}, parent=sim)
+
         tabella = ui.Tabella(
             scheda, self.anim, [(t("col_run"), 0.8, "w", "testo")] + self._colonne(con_mazzo=False)[1:],
-            vuoto=t("sim_vuota")
+            vuoto=t("sim_vuota"), al_aiuto=spiega_run
         )
         tabella.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=px(8))
-        stato = {"occupato": False}
 
         def esegui(_event=None):
             if stato["occupato"] or sim.in_chiusura:
@@ -934,12 +1100,10 @@ class MTGAEventApp:
                 wr=res["wr_reale_partite"], v=res["vittorie_partite"], s=res["sconfitte_partite"],
                 wre=res["wr_eventi"], ev=res["eventi_vinti"], extra=res["ingressi_extra"]
             ))
+            stato["storico"] = res["storico"]
             tabella.imposta_righe([
-                self._riga_tabella(
-                    f"#{r['numero']}", r["vittorie"], r["sconfitte"],
-                    t("oro_2500") if r["metodo"] == "oro" else t("gemme_375"),
-                    r["gemme"], r["buste"], r["pip"]
-                ) for r in res["storico"]
+                self._riga_tabella(f"#{r['numero']}", r["vittorie"], r["sconfitte"], r["metodo"])
+                for r in res["storico"]
             ], cascata=True)
 
         btn_simula = ui.Bottone(comandi, self.anim, t("btn_simula_ok"), esegui, stile="primario", margine=26)
