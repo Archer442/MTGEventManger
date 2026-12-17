@@ -1,6 +1,6 @@
 from bisect import bisect_right
 from datetime import datetime
-from math import comb
+from math import ceil, comb
 import json
 import os
 import random
@@ -867,6 +867,36 @@ class EventManager:
         singolo["media_gemme_rimaste"] = round(somma_gemme_rimaste / cicli_media)
 
         return singolo
+
+    def soglia_convenienza(self):
+        """Win rate delle partite (in %) da cui gli eventi danno più buste dello shop a parità di oro.
+
+        Ogni ingresso in oro rende le sue buste e delle gemme, che pagano altri ingressi:
+        reinvestendo all'infinito, un ingresso in oro vale buste / (1 - gemme/costo_gemme) buste.
+        Lo shop, con lo stesso oro, ne dà costo_oro / costo_busta_shop.
+        """
+        buste_shop = self.costo_oro / self.costo_busta_shop
+
+        def buste_per_ingresso_oro(p):
+            esiti, cumulata = self._distribuzione_esiti(p)
+            gemme = buste = precedente = 0.0
+            for (v, _s), c in zip(esiti, cumulata):
+                g, b, _pip = self.ricompense[v]
+                gemme += (c - precedente) * g
+                buste += (c - precedente) * b
+                precedente = c
+            if gemme >= self.costo_gemme:
+                return float("inf")
+            return buste / (1 - gemme / self.costo_gemme)
+
+        basso, alto = 0.0, 1.0
+        for _ in range(40):
+            mezzo = (basso + alto) / 2
+            if buste_per_ingresso_oro(mezzo) >= buste_shop:
+                alto = mezzo
+            else:
+                basso = mezzo
+        return ceil(alto * 100)    # primo win rate intero già in attivo
 
     def analisi_convenienza(self):
         """Confronta le buste vinte negli eventi con quelle acquistabili nello shop (inclusi Golden Pack)."""

@@ -475,27 +475,6 @@ def icona(tipo, lato, sfondo):
     ])
 
 
-@lru_cache(maxsize=600)
-def striscia_score(vittorie, sconfitte, sfondo, passo_fade, colore_vittorie=None):
-    """Sette pallini per le vittorie e tre per le sconfitte (le vittorie nel colore indicato)."""
-    d, gap = px(8), px(4)
-    stacco = px(8)
-    w = 10 * d + 9 * gap + stacco
-    forme = []
-    for i in range(10):
-        x = i * (d + gap) + (stacco if i >= 7 else 0)
-        if i < 7:
-            pieno = i < vittorie
-            if not pieno:
-                colore = Tema.PISTA
-            else:
-                colore = colore_vittorie or (Tema.ORO if vittorie >= 6 else Tema.VERDE)
-        else:
-            colore = Tema.ROSSO if i - 7 < sconfitte else Tema.PISTA
-        forme.append((_cerchio(x + d / 2, d / 2, d / 2, 20), mescola(sfondo, colore, passo_fade / 4)))
-    return _rasterizza(w, d, sfondo, forme)
-
-
 def _banda(x1, y1, x2, y2, da, a):
     """Striscia lungo il segmento (x1,y1)-(x2,y2), tra le distanze `da` e `a` dalla linea centrale."""
     lungo = math.hypot(x2 - x1, y2 - y1)
@@ -919,9 +898,8 @@ class Riquadro(Scheda):
 class Tabella(Tela):
     """Tabella con scorrimento al pixel. Disegna solo le righe visibili, quindi regge migliaia di run.
 
-    Ogni riga è un dizionario: {"v": vittorie, "s": sconfitte, "celle": [(testo, colore), ...]},
-    con "colore" facoltativo per i pallini delle vittorie.
-    La colonna di tipo "score" mostra i pallini e usa il testo della propria cella.
+    Ogni riga è un dizionario: {"celle": [(testo, colore), ...]}.
+    La colonna di tipo "score" usa il grassetto.
     La colonna di tipo "aiuto" mostra accanto al testo un piccolo "?" che chiama al_aiuto(indice).
     """
 
@@ -1238,8 +1216,7 @@ class Tabella(Tela):
             self.create_text(0, 0, anchor=c[2], font=font(13, c[3] in ("score", "aiuto")), state="hidden")
             for c in self.colonne
         ]
-        slot = {"idx": None, "y": None, "fade": None, "testi": testi,
-                "img": self.create_image(0, 0, anchor="w", state="hidden"), "mostrato": False}
+        slot = {"idx": None, "y": None, "fade": None, "testi": testi, "mostrato": False}
         if self._col_aiuto is not None and self.al_aiuto is not None:
             slot["aiuto"] = (
                 self.create_oval(0, 0, 0, 0, width=max(1, px(1)), fill="", state="hidden"),
@@ -1248,7 +1225,7 @@ class Tabella(Tela):
         return slot
 
     def _oggetti_slot(self, slot):
-        return slot["testi"] + [slot["img"]] + list(slot.get("aiuto", ()))
+        return slot["testi"] + list(slot.get("aiuto", ()))
 
     def _disegna(self):
         if not self._x_col:
@@ -1279,11 +1256,8 @@ class Tabella(Tela):
         nuovo = slot["idx"] != i
         if nuovo or slot["y"] != y:
             yc = y + self.alt // 2
-            largo_striscia = px(134)
-            for (_t, _p, _a, tipo), x, item in zip(self.colonne, self._x_col, slot["testi"]):
-                self.coords(item, x + (largo_striscia if tipo == "score" else 0), yc)
-                if tipo == "score":
-                    self.coords(slot["img"], x, yc)
+            for x, item in zip(self._x_col, slot["testi"]):
+                self.coords(item, x, yc)
             if "aiuto" in slot:
                 cx, r = self._centro_aiuto(), px(8)
                 self.coords(slot["aiuto"][0], cx - r, yc - r, cx + r, yc + r)
@@ -1292,19 +1266,11 @@ class Tabella(Tela):
         if nuovo or slot["fade"] != fade:
             for (testo, colore), item in zip(riga["celle"], slot["testi"]):
                 self.itemconfigure(item, text=testo, fill=mescola(Tema.SCHEDA, colore, fade), state="normal")
-            sfondo = "#26304A" if i == self.selezionata else Tema.SCHEDA
-            self._immagine_score(slot, riga, sfondo, fade)
-            slot["fade"], slot["idx"], slot["sfondo"], slot["mostrato"] = fade, i, sfondo, True
+            slot["fade"], slot["idx"], slot["mostrato"] = fade, i, True
             if "aiuto" in slot:
                 for item in slot["aiuto"]:
                     self.itemconfigure(item, state="normal")
                 self._colora_aiuto(slot)
-
-    def _immagine_score(self, slot, riga, sfondo, fade):
-        if not any(c[3] == "score" for c in self.colonne):
-            return
-        slot["ref"] = striscia_score(riga["v"], riga["s"], sfondo, round(fade * 4), riga.get("colore"))
-        self.itemconfigure(slot["img"], image=slot["ref"], state="normal")
 
     def _disegna_evidenze(self):
         x, w = px(4), self.winfo_width() - px(20)
@@ -1327,23 +1293,6 @@ class Tabella(Tela):
             self._r_lampo.colora(colore_lampo)
             self._r_lampo.posiziona(x, self.testa + idx * self.alt - self._y + 1, w, self.alt - 2)
 
-        # I pallini sono immagini opache: il loro sfondo deve seguire quello della riga
-        for slot in self._slot:
-            i = slot["idx"]
-            if i is None:
-                continue
-            centro = i * self.alt + self.alt / 2
-            if i == sel:
-                sfondo = "#26304A"
-            elif lampo_attivo and i == idx:
-                sfondo = colore_lampo
-            elif self._hover_t > 0.02 and self._hover_y <= centro < self._hover_y + self.alt:
-                sfondo = colore_hover
-            else:
-                sfondo = Tema.SCHEDA
-            if slot["sfondo"] != sfondo:
-                slot["sfondo"] = sfondo
-                self._immagine_score(slot, self.righe[i], sfondo, slot["fade"])
 
     def _geometria_barra(self):
         pista = self._alt_vista() - px(8)
@@ -1454,6 +1403,10 @@ class Finestra(tk.Toplevel):
         self.attributes("-alpha", 0.0)
         colora_barra_titolo(self, self["bg"])
         self.deiconify()
+        # Finché la finestra è nascosta Windows può non aver ancora creato la cornice:
+        # la colorazione va ripetuta quando è visibile, altrimenti a volte la barra resta bianca.
+        colora_barra_titolo(self, self["bg"])
+        self.after_idle(lambda: self.winfo_exists() and colora_barra_titolo(self, self["bg"]))
         if self.modale:
             self.wait_visibility()
             self.grab_set()

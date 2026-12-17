@@ -213,7 +213,7 @@ class MTGAEventApp:
     def _colonne(self, con_mazzo=True):
         colonne = [
             (t("col_data"), 1.0, "w", "testo"),
-            (t("col_score"), 2.0, "w", "score"),
+            (t("col_score"), 0.8, "w", "score"),
             (t("col_bilancio"), 0.9, "w", "aiuto"),
             (t("col_mazzo"), 1.8, "w", "testo"),
             (t("col_ingresso"), 1.1, "w", "testo"),
@@ -402,6 +402,21 @@ class MTGAEventApp:
         testo = f"{abs(int(n)):,}"
         return testo if i18n.lingua() == "en" else testo.replace(",", ".")
 
+    @staticmethod
+    def _colore_wr(wr, soglia):
+        """Verde dalla soglia di convenienza in su, arancione appena sotto, rosso oltre."""
+        return Tema.VERDE if wr >= soglia else (Tema.ARANCIO if wr >= soglia - 2 else Tema.ROSSO)
+
+    @staticmethod
+    def _dec(x):
+        """Numero con al massimo un decimale, senza ",0" finale (4 / 4,5)."""
+        testo = f"{x:.1f}".rstrip("0").rstrip(".")
+        return testo if i18n.lingua() == "en" else testo.replace(".", ",")
+
+    @classmethod
+    def _wr(cls, x):
+        return f"{cls._dec(x)}%"
+
     @classmethod
     def _segno(cls, n):
         return f"+{cls._num(n)}" if n > 0 else (f"−{cls._num(n)}" if n < 0 else "0")
@@ -449,16 +464,17 @@ class MTGAEventApp:
         self.risorse["pip"].imposta(m.tot_pip)
 
         wr, wr_ev = m.calcola_winrate(), m.calcola_winrate_eventi()
+        soglia = m.soglia_convenienza()
         if m.eventi_tot == 0:
             colore_wr = colore_ev = Tema.TESTO
         else:
-            colore_wr = Tema.VERDE if wr >= 55 else (Tema.ORO if wr >= 52 else Tema.ROSSO)
+            colore_wr = self._colore_wr(wr, soglia)
             colore_ev = Tema.VERDE if wr_ev >= 50 else Tema.ROSSO
 
         l_w, l_l = ("W", "L") if i18n.lingua() == "en" else ("V", "S")
         self.scheda_wr.imposta(
             self.scheda_wr.partite, wr, colore_wr,
-            f"{m.vittorie_tot}{l_w} – {m.sconfitte_tot}{l_l}", t("wr_obiettivo")
+            f"{m.vittorie_tot}{l_w} – {m.sconfitte_tot}{l_l}", t("wr_obiettivo", p=soglia)
         )
         of_word = "of" if i18n.lingua() == "en" else "su"
         self.scheda_wr.imposta(
@@ -958,9 +974,10 @@ class MTGAEventApp:
         tabella.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=px(8))
 
         l_w, l_l = ("W", "L") if i18n.lingua() == "en" else ("V", "S")
+        soglia = self.manager.soglia_convenienza()
         righe = []
         for g in self.manager.riepilogo_mazzi(self.eventi):
-            colore_wr = Tema.VERDE if g["wr"] >= 55 else (Tema.ORO if g["wr"] >= 52 else Tema.ROSSO)
+            colore_wr = self._colore_wr(g["wr"], soglia)
             vs = g["vs_shop"]
             righe.append({"v": 0, "s": 0, "celle": [
                 (self._accorcia(g["mazzo"], 34), Tema.TESTO) if g["mazzo"] else (t("mazzi_senza"), Tema.TESTO_3),
@@ -984,13 +1001,13 @@ class MTGAEventApp:
 
         comandi = tk.Frame(corpo, bg=Tema.SFONDO)
         comandi.pack(fill=tk.X, pady=(0, px(14)))
-        var_quantita = tk.StringVar(sim, value="45000")
+        var_quantita = tk.StringVar(sim, value="")
         wr_iniziale = self.manager.calcola_winrate() if self.manager.eventi_tot > 0 else 55.0
         var_wr = tk.StringVar(sim, value=str(wr_iniziale))
 
         def cambia_modo(modo):
-            var_quantita.set("45000" if modo == "oro" else "20")
-            campo_qta.seleziona()
+            var_quantita.set("")
+            campo_qta.entry.focus_set()
 
         sel_modo = ui.Segmento(
             comandi, self.anim, [("oro", t("sim_oro_iniz")), ("eventi", t("sim_n_eventi"))], "oro", cambia_modo,
@@ -1013,24 +1030,89 @@ class MTGAEventApp:
             ("oro", "oro", t("sim_oro_speso"), Tema.ORO),
         ))
 
-        riepilogo = ui.Scheda(corpo, self.anim, height=px(98))
+        # Riepilogo: in grande la risposta (media delle simulazioni), sotto pochi dati; i perché nel "?"
+        soglia = self.manager.soglia_convenienza()
+        riepilogo = ui.Scheda(corpo, self.anim, height=px(124))
         riepilogo.pack(fill=tk.X, pady=(0, px(10)))
-        riga_shop = riepilogo.create_text(
-            px(18), px(24), anchor="w", font=font(14, True), fill=Tema.TESTO,
-            text=t("sim_intro_1")
-        )
-        riga_media = riepilogo.create_text(
-            px(18), px(50), anchor="w", font=font(13), fill=Tema.TESTO_2,
-            text=t("sim_intro_2")
-        )
-        riga_run = riepilogo.create_text(
-            px(18), px(74), anchor="w", font=font(13), fill=Tema.TESTO_2,
-            text=t("sim_intro_3")
-        )
+        x0 = px(20)
+        col_x = (x0, px(300), px(530))
+        r_domanda = riepilogo.create_text(x0, px(22), anchor="w", font=font(13), fill=Tema.TESTO_2,
+                                          text=t("sim_domanda"))
+        r_verdetto = riepilogo.create_text(x0, px(50), anchor="w", font=font(15), fill=Tema.TESTO_3,
+                                           text=t("sim_intro"))
+        r_media = riepilogo.create_text(0, px(54), anchor="w", font=font(12), fill=Tema.TESTO_2, text="")
+        r_linea = riepilogo.create_line(x0, px(76), x0, px(76), fill=Tema.BORDO)
+        r_valori = [riepilogo.create_text(x, px(93), anchor="w", font=font(14, True), fill=Tema.TESTO, text="")
+                    for x in col_x]
+        r_etichette = [riepilogo.create_text(x, px(111), anchor="w", font=font(11), fill=Tema.TESTO_2, text="")
+                       for x in col_x]
+        r_gemme = riepilogo.create_text(0, px(111), anchor="w", font=font(11), fill=Tema.GEMMA, text="")
+        r_aiuto = (riepilogo.create_oval(0, 0, 0, 0, outline="#3F4A60", width=max(1, px(1)), state="hidden",
+                                         tags="aiuto_sim"),
+                   riepilogo.create_text(0, 0, text="?", font=font(11, True), fill=Tema.TESTO_3, state="hidden",
+                                         tags="aiuto_sim"))
+        riepilogo.itemconfigure(r_valori[2], text=f"{soglia}%")
+        riepilogo.itemconfigure(r_etichette[2], text=t("sim_soglia_lbl"))
+
+        def disponi_riepilogo(w, _h):
+            riepilogo.coords(r_linea, x0, px(76), w - x0, px(76))
+            cx, cy, r = w - px(26), px(24), px(10)
+            riepilogo.coords(r_aiuto[0], cx - r, cy - r, cx + r, cy + r)
+            riepilogo.coords(r_aiuto[1], cx, cy)
+
+        def accoda(item, dopo, spazio):
+            """Mette `item` subito a destra del testo `dopo`."""
+            bbox = riepilogo.bbox(dopo)
+            if bbox:
+                riepilogo.coords(item, bbox[2] + spazio, riepilogo.coords(item)[1])
+
+        riepilogo.disponi = disponi_riepilogo
+        riepilogo.tag_bind("aiuto_sim", "<Enter>", lambda _e: (
+            riepilogo.configure(cursor="hand2"),
+            riepilogo.itemconfigure(r_aiuto[0], outline=Tema.TESTO_2, fill=Tema.CONTROLLO_HOVER),
+            riepilogo.itemconfigure(r_aiuto[1], fill=Tema.TESTO)))
+        riepilogo.tag_bind("aiuto_sim", "<Leave>", lambda _e: (
+            riepilogo.configure(cursor=""),
+            riepilogo.itemconfigure(r_aiuto[0], outline="#3F4A60", fill=""),
+            riepilogo.itemconfigure(r_aiuto[1], fill=Tema.TESTO_3)))
+        riepilogo.tag_bind("aiuto_sim", "<Button-1>", lambda _e: spiega_simulazione())
 
         scheda = ui.Scheda(corpo, self.anim)
         scheda.pack(fill=tk.BOTH, expand=True)
-        stato = {"occupato": False, "storico": []}
+        stato = {"occupato": False, "storico": [], "res": None, "wr": None}
+
+        def spiega_simulazione():
+            res = stato["res"]
+            if res is None:
+                return
+            m = res["media_diff_buste"]
+            paragrafi = [t("sim_sp_shop", oro=self._num(res["oro_speso"]), shop=res["buste_shop"])]
+            if res["golden_pack_shop"]:
+                paragrafi[0] += " " + t("sim_sp_golden", n=res["golden_pack_shop"])
+            paragrafi += [
+                t("sim_sp_eventi", n=res["num_eventi"], ro=res["ingressi_oro"], rg=res["ingressi_gemme"],
+                  vinte=res["tot_buste"], diff=self._segno(res["differenza_buste"])),
+                t("sim_sp_media", c=res["media_cicli"], wr=self._wr(stato["wr"]),
+                  mb=self._dec(res["media_buste"]), md=("+" if m > 0 else ("−" if m < 0 else "")) + self._dec(abs(m))),
+                t("sim_sp_soglia", p=soglia, wr=self._wr(stato["wr"]),
+                  verdetto=t("sim_sopra" if stato["wr"] >= soglia else "sim_sotto")),
+                t("sim_sp_nota"),
+            ]
+            finestra = ui.Finestra(sim, self.anim, t("sim_aiuto_titolo"), sfondo=Tema.SCHEDA)
+            finestra.resizable(False, False)
+            interno = tk.Frame(finestra, bg=Tema.SCHEDA, padx=px(26), pady=px(22))
+            interno.pack(fill=tk.BOTH, expand=True)
+            tk.Label(interno, text=t("sim_aiuto_titolo"), bg=Tema.SCHEDA, fg=Tema.TESTO, font=font(18, True),
+                     padx=0).pack(anchor="w", pady=(0, px(12)))
+            for i, testo in enumerate(paragrafi):
+                ultimo = i == len(paragrafi) - 1
+                tk.Label(interno, text=testo, bg=Tema.SCHEDA, fg=Tema.TESTO_3 if ultimo else Tema.TESTO,
+                         font=font(11 if ultimo else 13), justify="left", wraplength=px(480),
+                         padx=0).pack(anchor="w", pady=(0, px(16) if ultimo else px(10)))
+            ok = ui.Bottone(interno, self.anim, t("btn_ok"), finestra.chiudi, stile="primario", sfondo=Tema.SCHEDA)
+            ok.pack(anchor="e")
+            finestra.bind("<Return>", lambda _e: finestra.chiudi())
+            finestra.apri(ok)
 
         def spiega_run(i):
             r = stato["storico"][i]
@@ -1046,6 +1128,11 @@ class MTGAEventApp:
 
         def esegui(_event=None):
             if stato["occupato"] or sim.in_chiusura:
+                return
+            if not var_quantita.get().strip():
+                self._mostra_popup_custom(
+                    sim, t("sim_err_vuoto_tit"),
+                    t("sim_err_vuoto_oro" if sel_modo.valore == "oro" else "sim_err_vuoto_ev"), tipo="avviso")
                 return
             try:
                 qta = int(var_quantita.get().strip().replace(".", "").replace(",", ""))
@@ -1069,6 +1156,7 @@ class MTGAEventApp:
                 parametri = {"num_eventi": qta}
 
             stato["occupato"] = True
+            stato["wr_in_corso"] = wr
             btn_simula.configura(testo=t("btn_simulo"), attivo=False)
             ui.esegui_in_background(
                 sim, lambda: self.manager.simula_eventi(wr, cicli_media=500, **parametri), mostra)
@@ -1085,30 +1173,30 @@ class MTGAEventApp:
             riquadri["pip"].imposta(res["tot_pip"])
             riquadri["oro"].imposta(res["oro_speso"])
 
-            diff = res["differenza_buste"]
-            if diff > 0 or (diff == 0 and res["ingressi_extra"] > 0):
-                colore = Tema.VERDE
+            # La risposta grande è la media: una sola simulazione dipende troppo dalla fortuna
+            m = round(res["media_diff_buste"])
+            if m > 0:
+                verdetto, colore = t("sim_si", n=self._parola_buste(m)), Tema.VERDE
+            elif m < 0:
+                verdetto, colore = t("sim_no", n=self._parola_buste(-m)), Tema.ROSSO
             else:
-                colore = Tema.ORO if diff == 0 else Tema.ROSSO
-            riepilogo.itemconfigure(riga_shop, fill=colore, text=t(
-                "sim_res_1",
-                diff=f"{'+' if diff > 0 else ''}{diff}",
-                vinte=res["tot_buste"], shop=res["buste_shop"], golden=res["golden_pack_shop"]
-            ))
-            m = res["media_diff_buste"]
-            colore_media = Tema.VERDE if m > 0 else (Tema.ORO if m == 0 else Tema.ROSSO)
-            riepilogo.itemconfigure(riga_media, fill=colore_media, text=t(
-                "sim_res_2",
-                cicli=res["media_cicli"], diff=f"{'+' if m > 0 else ''}{m}",
-                buste=res["media_buste"], run=res["media_run"], pip=res["media_pip"], gemme=res["media_gemme_rimaste"]
-            ))
-            resto = t("sim_resto", oro=ui.formatta(res["oro_rimanente"])) if res["oro_rimanente"] > 0 else ""
-            riepilogo.itemconfigure(riga_run, text=t(
-                "sim_res_3",
-                n=res["num_eventi"], oro=res["ingressi_oro"], gemme=res["ingressi_gemme"], resto=resto,
-                wr=res["wr_reale_partite"], v=res["vittorie_partite"], s=res["sconfitte_partite"],
-                wre=res["wr_eventi"], ev=res["eventi_vinti"], extra=res["ingressi_extra"]
-            ))
+                verdetto, colore = t("sim_pari"), Tema.ARANCIO
+            riepilogo.itemconfigure(r_verdetto, text=verdetto, fill=colore, font=font(22, True))
+            riepilogo.itemconfigure(r_media, text=t("sim_in_media", c=res["media_cicli"]))
+            accoda(r_media, r_verdetto, px(10))
+
+            diff = res["differenza_buste"]
+            segno = "+" if diff > 0 else ("−" if diff < 0 else "")
+            riepilogo.itemconfigure(r_valori[0], text=segno + self._parola_buste(abs(diff)))
+            riepilogo.itemconfigure(r_etichette[0], text=t("sim_questa_lbl"))
+            riepilogo.itemconfigure(r_valori[1], text=t("sim_run_val", n=self._num(res["num_eventi"])))
+            riepilogo.itemconfigure(r_etichette[1], text=t("sim_run_oro", n=self._num(res["ingressi_oro"])),
+                                    fill=Tema.ORO)
+            riepilogo.itemconfigure(r_gemme, text=t("sim_run_gemme", n=self._num(res["ingressi_gemme"])))
+            accoda(r_gemme, r_etichette[1], 0)
+            for item in r_aiuto:
+                riepilogo.itemconfigure(item, state="normal")
+            stato["res"], stato["wr"] = res, stato["wr_in_corso"]
             stato["storico"] = res["storico"]
             tabella.imposta_righe([
                 self._riga_tabella(f"#{r['numero']}", r["vittorie"], r["sconfitte"], r["metodo"])

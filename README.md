@@ -15,7 +15,7 @@ Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.
 - **Stats by deck:** The **Decks** button shows runs, match win rate, events won, packs and gems for each deck, so you can see which deck is actually worth bringing to the event.
 - **Gem balance across months:** Gems won in one month and spent in the next are tracked correctly.
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (including Golden Pack progress).
-- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and compares against a 500-run average.
+- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and answers one question: is it better than buying packs in the shop? The big answer is the average of 500 simulations; below it you see the single simulation shown in the table, how the runs were paid, and the match win rate from which events pay off (53% with the current rewards). The **?** explains every number.
 - **Monthly & Lifetime views:** Track performance across every recorded month.
 - **English / Italian UI:** Switch languages from the flag menu in the top-right corner.
 
