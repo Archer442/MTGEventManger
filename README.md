@@ -14,8 +14,10 @@ Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.
   The Balance column shows one word: **Loss** (red, a loss even counting packs) · **Even** / **Packs only** (orange, break-even or positive only thanks to packs) · **Profit** (green, the gems alone pay the entry back) · **Max** (bright gold, 7 wins, with ★ next to the score). The exact numbers are in the **?**. Play-In Points have no store price and are never converted.
 - **Stats by deck:** The **Decks** button shows runs, match win rate, events won, packs and gems for each deck, so you can see which deck is actually worth bringing to the event.
 - **Gem balance across months:** Gems won in one month and spent in the next are tracked correctly.
-- **Shop comparison:** Compares won packs against what you could have bought directly in the Store (including Golden Pack progress).
-- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and shows in big the packs you'll get on average over 500 simulations, with the difference against buying them in the shop next to it; below it you see the single simulation shown in the table, how the runs were paid, and the match win rate from which events pay off (53% with the current rewards). The **?** explains every number.
+- **Shop comparison:** Compares won packs against what you could have bought directly in the Store (every 10 packs the shop adds a Golden Pack, counted as one pack). Below the bars: what a pack really cost you in gold and a rough count of the wildcards guaranteed by the wildcard track (1 every 6 packs, mythic every 30).
+- **Deck filter:** next to the month menu, pick a deck to see its own win rate, gold spent, packs and runs. Gem balance and gem entries always stay account-wide.
+- **Data folder button:** opens the folder with your monthly files and settings.
+- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and shows in big the packs you'll get on average over 500 simulations, with the difference against buying them in the shop next to it and the likely range (8 simulations out of 10); below it you see the single simulation shown in the table, how the runs were paid, and the match win rate from which events pay off (54% with the current rewards, Golden Packs included). The **?** explains every number.
 - **Monthly & Lifetime views:** Track performance across every recorded month.
 - **English / Italian UI:** Switch languages from the flag menu in the top-right corner.
 

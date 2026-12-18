@@ -82,7 +82,7 @@ class SchedaShop(ui.Scheda):
     """Confronto a barre tra buste vinte e buste acquistabili nello shop."""
 
     def __init__(self, parent, anim):
-        super().__init__(parent, anim, height=px(132), width=px(440))
+        super().__init__(parent, anim, height=px(150), width=px(440))
         self._verdetto = self.create_text(px(20), px(28), font=font(15, True), fill=Tema.TESTO, anchor="w")
         self._barre = []
         for i, nome in enumerate((t("shop_eventi"), t("shop_shop"))):
@@ -95,6 +95,8 @@ class SchedaShop(ui.Scheda):
                 "testo": self.create_text(0, y, font=font(13, True), fill=Tema.TESTO, anchor="w"),
             })
         self._spazio = px(200)
+        # Micro-testo: costo reale di una busta e wildcard garantite dalla ruota
+        self._nota = self.create_text(px(20), px(130), font=font(11), fill=Tema.TESTO_3, anchor="w", text="")
 
     def disponi(self, w, _h):
         estremi = [self.bbox(b["testo"]) for b in self._barre]
@@ -116,8 +118,6 @@ class SchedaShop(ui.Scheda):
         codice = analisi["codice"]
         if codice == "positivo":
             testo_stato = t("stato_positivo")
-        elif codice == "leggero_negativo":
-            testo_stato = t("stato_leggero_neg", n=analisi["golden_pack_shop"])
         elif codice == "negativo":
             testo_stato = t("stato_negativo")
         else:
@@ -131,11 +131,22 @@ class SchedaShop(ui.Scheda):
             f"{vinte} {parola_buste} ({'+' if diff > 0 else ''}{diff})",
             f"{shop} {parola_buste}" + (f" + {golden} Golden Pack" if golden else ""),
         )
-        massimo = max(vinte, shop, 1)
+        # Le Golden Pack contano come una busta: la barra dello shop le include
+        massimo = max(vinte, shop + golden, 1)
         for b, testo in zip(self._barre, testi):
             self.itemconfigure(b["testo"], text=testo)
+
+        parti = []
+        if analisi["oro_per_busta"]:
+            parti.append(t("shop_costo_busta", oro=MTGAEventApp._num(analisi["oro_per_busta"]),
+                           shop=MTGAEventApp._num(EventManager.costo_busta_shop)))
+        rare, mitiche = analisi["wildcard"]
+        if rare or mitiche:
+            parti.append(t("shop_wildcard_m" if mitiche else "shop_wildcard", r=rare, m=mitiche))
+        self.itemconfigure(self._nota, text="  ·  ".join(parti))
+
         self.disponi(self.winfo_width(), self.winfo_height())
-        for b, valore in zip(self._barre, (vinte, shop)):
+        for b, valore in zip(self._barre, (vinte, shop + golden)):
             self._anima_barra(b, valore / massimo)
 
     def _anima_barra(self, b, arrivo):
@@ -293,6 +304,13 @@ class MTGAEventApp:
         )
         self.menu_vista.pack(side=tk.LEFT, padx=(px(22), 0))
 
+        # Filtro per mazzo: statistiche e storico del solo mazzo scelto (gemme e ingressi restano dell'account)
+        self.menu_mazzo = ui.MenuTendina(
+            testata, self.anim, self._opzioni_mazzi(), self._valore_filtro(),
+            command=self._cambia_mazzo, larghezza=220
+        )
+        self.menu_mazzo.pack(side=tk.LEFT, padx=(px(10), 0))
+
         ui.SelettoreLingua(
             testata, self.anim, i18n.lingua(), self._cambia_lingua
         ).pack(side=tk.RIGHT, padx=(px(10), 0))
@@ -342,6 +360,10 @@ class MTGAEventApp:
             barra, self.anim, t("btn_mazzi"), self._apri_riepilogo_mazzi,
             sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
         ).pack(side=tk.RIGHT, padx=(0, px(8)))
+        ui.Bottone(
+            barra, self.anim, t("btn_cartella"), self._apri_cartella_dati,
+            sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
+        ).pack(side=tk.RIGHT, padx=(0, px(8)))
         ui.Interruttore(
             barra, self.anim, t("auto_log"), self.auto_log_attivo, self._imposta_auto_log
         ).pack(side=tk.RIGHT, padx=px(16))
@@ -375,6 +397,37 @@ class MTGAEventApp:
             r.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else px(10), 0))
             riquadri[chiave] = r
         return riquadri
+
+    # Valori del menu mazzi: i nomi reali sono stringhe, quindi "tutti" e "non registrato" usano chiavi a parte
+    FILTRO_TUTTI = ("tutti",)
+    FILTRO_SENZA = ("senza",)
+
+    def _opzioni_mazzi(self):
+        with _LOCK_DATI:
+            mazzi = self.manager.lista_mazzi()
+        opzioni = [(self.FILTRO_TUTTI, t("filtro_tutti_mazzi"))]
+        for nome in mazzi:
+            if nome:
+                opzioni.append((nome, self._accorcia(nome, 22)))
+            else:
+                opzioni.append((self.FILTRO_SENZA, t("filtro_senza_mazzo")))
+        return opzioni
+
+    def _valore_filtro(self):
+        filtro = self.manager.filtro_mazzo
+        return self.FILTRO_TUTTI if filtro is None else (self.FILTRO_SENZA if filtro == "" else filtro)
+
+    def _cambia_mazzo(self, valore):
+        mazzo = None if valore == self.FILTRO_TUTTI else ("" if valore == self.FILTRO_SENZA else valore)
+        with _LOCK_DATI:
+            self.manager.imposta_filtro_mazzo(mazzo)
+        self.aggiorna_ui(cascata=True)
+
+    def _apri_cartella_dati(self):
+        try:
+            os.startfile(EventManager.CARTELLA_DATI)
+        except OSError as errore:
+            self._mostra_popup_custom(self.root, t("cartella_err_tit"), str(errore), tipo="errore")
 
     def _cambia_vista(self, vista):
         with _LOCK_DATI:
@@ -455,6 +508,13 @@ class MTGAEventApp:
         m = self.manager
         selezionato = self._evento_selezionato() if mantieni_selezione else None
 
+        # Se il mazzo filtrato non ha più run (eliminate o rinominate) si torna a "Tutti i mazzi"
+        opzioni_mazzi = self._opzioni_mazzi()
+        if not any(v == self._valore_filtro() for v, _e in opzioni_mazzi):
+            with _LOCK_DATI:
+                m.imposta_filtro_mazzo(None)
+        self.menu_mazzo.imposta_opzioni(opzioni_mazzi, self._valore_filtro())
+
         with _LOCK_DATI:
             self.saldo_gemme = m.saldo_gemme_complessivo()
         self.risorse["oro"].imposta(m.spesa_tot_oro)
@@ -485,7 +545,6 @@ class MTGAEventApp:
         analisi = m.analisi_convenienza()
         self.scheda_shop.imposta(analisi, {
             "positivo": Tema.VERDE,
-            "leggero_negativo": Tema.PIP,
             "negativo": Tema.ROSSO,
             "neutro": Tema.ORO if m.eventi_tot > 0 else Tema.TESTO_2,
         }[analisi["codice"]])
@@ -795,7 +854,10 @@ class MTGAEventApp:
                 else:
                     self.manager.aggiungi_evento(v, s, metodo, mazzo=mazzo)
             self.aggiorna_ui()
-            indice = self._indice_evento(evento_da_modificare) if is_modifica else 0
+            if is_modifica:
+                indice = self._indice_evento(evento_da_modificare)
+            else:  # con il filtro per mazzo attivo la run nuova può non essere in tabella
+                indice = 0 if self.manager.passa_filtro(self.manager.pulisci_mazzo(mazzo)) else None
             if indice is not None and self.eventi:
                 self.tabella.evidenzia(indice)
             self.avviso.mostra(t("avviso_modificato") if is_modifica else t("avviso_salvato"))
@@ -976,7 +1038,9 @@ class MTGAEventApp:
         l_w, l_l = ("W", "L") if i18n.lingua() == "en" else ("V", "S")
         soglia = self.manager.soglia_convenienza()
         righe = []
-        for g in self.manager.riepilogo_mazzi(self.eventi):
+        with _LOCK_DATI:
+            eventi_periodo = self.manager.get_storico_eventi(filtra=False)  # tutti i mazzi, anche col filtro attivo
+        for g in self.manager.riepilogo_mazzi(eventi_periodo):
             colore_wr = self._colore_wr(g["wr"], soglia)
             vs = g["vs_shop"]
             righe.append({"v": 0, "s": 0, "celle": [
@@ -1032,7 +1096,7 @@ class MTGAEventApp:
 
         # Riepilogo: in grande la risposta (media delle simulazioni), sotto pochi dati; i perché nel "?"
         soglia = self.manager.soglia_convenienza()
-        riepilogo = ui.Scheda(corpo, self.anim, height=px(124))
+        riepilogo = ui.Scheda(corpo, self.anim, height=px(146))
         riepilogo.pack(fill=tk.X, pady=(0, px(10)))
         x0 = px(20)
         col_x = (x0, px(400))
@@ -1041,19 +1105,20 @@ class MTGAEventApp:
         r_verdetto = riepilogo.create_text(x0, px(50), anchor="w", font=font(15), fill=Tema.TESTO_3,
                                            text=t("sim_intro"))
         r_media = riepilogo.create_text(0, px(54), anchor="w", font=font(12), fill=Tema.TESTO_2, text="")
-        r_linea = riepilogo.create_line(x0, px(76), x0, px(76), fill=Tema.BORDO)
-        r_valori = [riepilogo.create_text(x, px(93), anchor="w", font=font(14, True), fill=Tema.TESTO, text="")
+        r_range = riepilogo.create_text(x0, px(76), anchor="w", font=font(11), fill=Tema.TESTO_3, text="")
+        r_linea = riepilogo.create_line(x0, px(96), x0, px(96), fill=Tema.BORDO)
+        r_valori = [riepilogo.create_text(x, px(114), anchor="w", font=font(14, True), fill=Tema.TESTO, text="")
                     for x in col_x]
-        r_etichette = [riepilogo.create_text(x, px(111), anchor="w", font=font(11), fill=Tema.TESTO_2, text="")
+        r_etichette = [riepilogo.create_text(x, px(132), anchor="w", font=font(11), fill=Tema.TESTO_2, text="")
                        for x in col_x]
-        r_gemme = riepilogo.create_text(0, px(111), anchor="w", font=font(11), fill=Tema.GEMMA, text="")
+        r_gemme = riepilogo.create_text(0, px(132), anchor="w", font=font(11), fill=Tema.GEMMA, text="")
         r_aiuto = (riepilogo.create_oval(0, 0, 0, 0, outline="#3F4A60", width=max(1, px(1)), state="hidden",
                                          tags="aiuto_sim"),
                    riepilogo.create_text(0, 0, text="?", font=font(11, True), fill=Tema.TESTO_3, state="hidden",
                                          tags="aiuto_sim"))
 
         def disponi_riepilogo(w, _h):
-            riepilogo.coords(r_linea, x0, px(76), w - x0, px(76))
+            riepilogo.coords(r_linea, x0, px(96), w - x0, px(96))
             cx, cy, r = w - px(26), px(24), px(10)
             riepilogo.coords(r_aiuto[0], cx - r, cy - r, cx + r, cy + r)
             riepilogo.coords(r_aiuto[1], cx, cy)
@@ -1184,6 +1249,11 @@ class MTGAEventApp:
                                     fill=Tema.BUSTA, font=font(22, True))
             riepilogo.itemconfigure(r_media, text=vs_shop(m), fill=colore, font=font(13, True))
             accoda(r_media, r_verdetto, px(12))
+            basso, alto = res["range_buste"]
+            shop = t("sim_shop_rif", n=self._num(res["media_buste_shop"]))
+            if res["media_golden_shop"]:
+                shop += t("sim_shop_golden", g=self._num(res["media_golden_shop"]))
+            riepilogo.itemconfigure(r_range, text=t("sim_range", a=self._num(basso), b=self._num(alto)) + "  ·  " + shop)
 
             # Le buste vinte sono già nel riquadro in alto: qui solo come è andata rispetto allo shop
             riepilogo.itemconfigure(r_valori[0], text=vs_shop(res["differenza_buste"]))

@@ -67,6 +67,7 @@ class EventManager:
         self.sconfitte_tot = 0
         self.eventi_tot = 0
         self.eventi_vinti = 0
+        self.filtro_mazzo = None  # None = tutti i mazzi; altrimenti il nome del mazzo ("" = non registrato)
 
         # Stato della lettura incrementale di Player.log: si leggono solo i byte nuovi
         self._offset_log = None
@@ -140,8 +141,26 @@ class EventManager:
             f.write(self._riga_evento(data, vittorie, sconfitte, metodo_pagamento, self.pulisci_mazzo(mazzo)))
 
         percorso_attivo = self.nomefile_mese(chiave_mese=self.mese_selezionato)
-        if self.modalita == "lifetime" or percorso_target == percorso_attivo:
+        if (self.modalita == "lifetime" or percorso_target == percorso_attivo) \
+                and self.passa_filtro(self.pulisci_mazzo(mazzo)):
             self.aggiorna_dati(vittorie, sconfitte, metodo_pagamento)
+
+    def passa_filtro(self, mazzo):
+        """True se una run con questo mazzo rientra nel filtro attivo."""
+        return self.filtro_mazzo is None or mazzo == self.filtro_mazzo
+
+    def imposta_filtro_mazzo(self, mazzo):
+        """Filtra statistiche e storico per mazzo (None = tutti) e ricarica la vista."""
+        self.filtro_mazzo = mazzo
+        self._ricarica_vista_attiva()
+
+    def lista_mazzi(self):
+        """Tutti i mazzi registrati (su tutti i mesi), dal più giocato; quello non registrato ("") per ultimo."""
+        conteggio = {}
+        for percorso in self._file_mensili():
+            for ev in self.leggi_eventi_file(percorso):
+                conteggio[ev["mazzo"]] = conteggio.get(ev["mazzo"], 0) + 1
+        return sorted(conteggio, key=lambda m: (m == "", -conteggio[m], m.lower()))
 
     def aggiorna_dati(self, vittorie, sconfitte, metodo_pagamento):
         """Somma le ricompense e scala i costi di un singolo evento ai contatori attivi."""
@@ -237,7 +256,8 @@ class EventManager:
         self.mese_selezionato = chiave_mese
         self.azzera_contatori()
         for ev in self.leggi_eventi_file(self.nomefile_mese(chiave_mese=chiave_mese)):
-            self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
+            if self.passa_filtro(ev["mazzo"]):
+                self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
 
     def carica_mese_corrente(self):
         """Azzera i contatori e ricalcola tutto leggendo il file del mese attuale."""
@@ -249,7 +269,8 @@ class EventManager:
         self.azzera_contatori()
         for percorso in self._file_mensili():
             for ev in self.leggi_eventi_file(percorso):
-                self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
+                if self.passa_filtro(ev["mazzo"]):
+                    self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
 
     def azzera_contatori(self):
         """Riporta a zero tutte le variabili di stato prima di un nuovo caricamento."""
@@ -368,17 +389,20 @@ class EventManager:
             partite = g["vittorie"] + g["sconfitte"]
             g["wr"] = round(g["vittorie"] / partite * 100, 1) if partite else 0.0
             g["wr_eventi"] = round(g["eventi_vinti"] / g["run"] * 100, 1)
-            g["vs_shop"] = g["buste"] - g["oro"] // self.costo_busta_shop
+            g["vs_shop"] = g["buste"] - sum(self.buste_shop(g["oro"]))
         return sorted(gruppi.values(), key=lambda g: (g["mazzo"] == "", -g["run"], -g["wr"]))
 
-    def get_storico_eventi(self):
-        """Restituisce la lista degli eventi per la vista attiva (dal più recente al più vecchio)."""
+    def get_storico_eventi(self, filtra=True):
+        """Restituisce la lista degli eventi per la vista attiva (dal più recente al più vecchio).
+        Con filtra=False ignora il filtro per mazzo."""
         if self.modalita == "mese":
             eventi = self.leggi_eventi_file(self.nomefile_mese(chiave_mese=self.mese_selezionato))
         else:
             eventi = []
             for percorso in self._file_mensili():
                 eventi.extend(self.leggi_eventi_file(percorso))
+        if filtra:
+            eventi = [ev for ev in eventi if self.passa_filtro(ev["mazzo"])]
         return list(reversed(eventi))
 
     # =========================================================================
@@ -818,7 +842,7 @@ class EventManager:
                     "pip": pip_vinti,
                 })
 
-        buste_shop = oro_speso // self.costo_busta_shop
+        buste_shop, golden_shop = self.buste_shop(oro_speso)
 
         return {
             "storico": storico_sim,
@@ -835,8 +859,8 @@ class EventManager:
             "sconfitte_partite": sconfitte_partite,
             "eventi_vinti": eventi_vinti,
             "buste_shop": buste_shop,
-            "golden_pack_shop": buste_shop // self.buste_per_golden,
-            "differenza_buste": tot_buste - buste_shop
+            "golden_pack_shop": golden_shop,
+            "differenza_buste": tot_buste - buste_shop - golden_shop
         }
 
     def simula_eventi(self, winrate_pct, num_eventi=None, oro_iniziale=None, cicli_media=500):
@@ -850,15 +874,27 @@ class EventManager:
         singolo["wr_reale_partite"] = round((singolo["vittorie_partite"] / tot_partite) * 100, 1) if tot_partite else 0.0
         singolo["wr_eventi"] = round((singolo["eventi_vinti"] / singolo["num_eventi"]) * 100, 1) if singolo["num_eventi"] else 0.0
 
-        somma_diff = somma_buste = somma_run = somma_pip = somma_gemme_rimaste = 0
+        somma_diff = somma_run = somma_pip = somma_gemme_rimaste = 0
+        somma_shop = somma_golden = 0
+        buste_cicli = []
         for _ in range(cicli_media):
             c = self._esegui_singolo_ciclo(distribuzione, num_eventi, oro_iniziale, salva_storico=False)
             somma_diff += c["differenza_buste"]
-            somma_buste += c["tot_buste"]
+            buste_cicli.append(c["tot_buste"])
             somma_run += c["num_eventi"]
             somma_pip += c["tot_pip"]
             somma_gemme_rimaste += c["saldo_gemme"]
+            somma_shop += c["buste_shop"]
+            somma_golden += c["golden_pack_shop"]
+        somma_buste = sum(buste_cicli)
 
+        # Range probabile: 8 simulazioni su 10 finiscono tra il 10° e il 90° percentile
+        buste_cicli.sort()
+        singolo["range_buste"] = (
+            buste_cicli[int(0.1 * (cicli_media - 1))], buste_cicli[int(round(0.9 * (cicli_media - 1)))]
+        ) if cicli_media else (0, 0)
+        singolo["media_buste_shop"] = round(somma_shop / cicli_media) if cicli_media else 0
+        singolo["media_golden_shop"] = round(somma_golden / cicli_media) if cicli_media else 0
         singolo["media_cicli"] = cicli_media
         singolo["media_diff_buste"] = round(somma_diff / cicli_media, 1)
         singolo["media_buste"] = round(somma_buste / cicli_media, 1)
@@ -873,9 +909,10 @@ class EventManager:
 
         Ogni ingresso in oro rende le sue buste e delle gemme, che pagano altri ingressi:
         reinvestendo all'infinito, un ingresso in oro vale buste / (1 - gemme/costo_gemme) buste.
-        Lo shop, con lo stesso oro, ne dà costo_oro / costo_busta_shop.
+        Lo shop, con lo stesso oro, ne dà costo_oro / costo_busta_shop, più 1 Golden Pack
+        ogni `buste_per_golden` (contata come una busta).
         """
-        buste_shop = self.costo_oro / self.costo_busta_shop
+        buste_shop = self.costo_oro / self.costo_busta_shop * (1 + 1 / self.buste_per_golden)
 
         def buste_per_ingresso_oro(p):
             esiti, cumulata = self._distribuzione_esiti(p)
@@ -898,19 +935,31 @@ class EventManager:
                 basso = mezzo
         return ceil(alto * 100)    # primo win rate intero già in attivo
 
+    def buste_shop(self, oro):
+        """(buste, Golden Pack) che lo shop dà per questo oro: 1 Golden Pack ogni `buste_per_golden` buste."""
+        buste = oro // self.costo_busta_shop
+        return buste, buste // self.buste_per_golden
+
+    # Ruota delle wildcard di MTGA: 1 wildcard rara ogni 6 buste aperte, e ogni 30 buste quella è mitica
+    buste_per_wc = 6
+    buste_per_wc_mitica = 30
+
+    def stima_wildcard_ruota(self, buste):
+        """(rare, mitiche) garantite dalla sola ruota delle wildcard per queste buste (senza quelle trovate nelle buste)."""
+        mitiche = buste // self.buste_per_wc_mitica
+        return buste // self.buste_per_wc - mitiche, mitiche
+
     def analisi_convenienza(self):
-        """Confronta le buste vinte negli eventi con quelle acquistabili nello shop (inclusi Golden Pack)."""
-        buste_shop = self.spesa_tot_oro // self.costo_busta_shop
-        golden_pack_shop = buste_shop // self.buste_per_golden
-        differenza_buste = self.tot_buste - buste_shop
+        """Confronta le buste vinte negli eventi con quelle acquistabili nello shop.
+        Le Golden Pack dello shop contano come una busta ciascuna."""
+        buste_shop, golden_pack_shop = self.buste_shop(self.spesa_tot_oro)
+        differenza_buste = self.tot_buste - buste_shop - golden_pack_shop
         ingressi_extra = self.calcola_eventi_in_gemme()
 
         if self.eventi_tot == 0:
             codice = "neutro"
         elif differenza_buste > 0 or (differenza_buste == 0 and ingressi_extra > 0):
             codice = "positivo"
-        elif differenza_buste == 0 and golden_pack_shop > 0:
-            codice = "leggero_negativo"
         elif differenza_buste == 0:
             codice = "neutro"
         else:
@@ -922,5 +971,7 @@ class EventManager:
             "golden_pack_shop": golden_pack_shop,
             "differenza": differenza_buste,
             "ingressi_extra": ingressi_extra,
+            "oro_per_busta": round(self.spesa_tot_oro / self.tot_buste) if self.tot_buste and self.spesa_tot_oro else None,
+            "wildcard": self.stima_wildcard_ruota(self.tot_buste),
             "codice": codice
         }
