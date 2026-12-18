@@ -61,3 +61,6 @@ Users on an older version will see the **Update available** button the next time
 
 ## SmartScreen Notice
 Because the `.exe` is unsigned, Windows Defender SmartScreen may show a warning on first launch. Click **More info → Run anyway** (the full source code is available in this repository if you prefer to run it with Python).
+
+## Disclaimer
+MTGA Event Manager is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. It is not approved or endorsed by Wizards. Portions of the materials used (such as the wildcard images, taken from MTG Arena Zone) are property of Wizards of the Coast. ©Wizards of the Coast LLC.

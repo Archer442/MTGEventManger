@@ -97,7 +97,7 @@ class SchedaShop(ui.Scheda):
         self._spazio = px(200)
         # In basso: a sinistra il costo reale di una busta, a destra le wildcard garantite dalla ruota
         self._nota = self.create_text(px(20), px(130), font=font(11), fill=Tema.TESTO_3, anchor="w", text="")
-        lato = px(20)
+        lato = self._lato_wc = px(28)
         self._wc, self._icone_wc = [], []
         for tipo, colore in (("wc_rara", "#F2C75C"), ("wc_mitica", "#FF8A4C")):
             self._icone_wc.append(ui.icona(tipo, lato, Tema.SCHEDA))
@@ -113,7 +113,7 @@ class SchedaShop(ui.Scheda):
             largo = (bbox[2] - bbox[0]) if bbox else 0
             x -= largo
             self.coords(testo, x, px(130))
-            x -= px(24)
+            x -= self._lato_wc
             self.coords(img, x, px(130))
             x -= px(14)
 
