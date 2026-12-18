@@ -1035,7 +1035,7 @@ class MTGAEventApp:
         riepilogo = ui.Scheda(corpo, self.anim, height=px(124))
         riepilogo.pack(fill=tk.X, pady=(0, px(10)))
         x0 = px(20)
-        col_x = (x0, px(320), px(550))
+        col_x = (x0, px(400))
         r_domanda = riepilogo.create_text(x0, px(22), anchor="w", font=font(13), fill=Tema.TESTO_2,
                                           text=t("sim_domanda"))
         r_verdetto = riepilogo.create_text(x0, px(50), anchor="w", font=font(15), fill=Tema.TESTO_3,
@@ -1051,8 +1051,6 @@ class MTGAEventApp:
                                          tags="aiuto_sim"),
                    riepilogo.create_text(0, 0, text="?", font=font(11, True), fill=Tema.TESTO_3, state="hidden",
                                          tags="aiuto_sim"))
-        riepilogo.itemconfigure(r_valori[2], text=f"{soglia}%")
-        riepilogo.itemconfigure(r_etichette[2], text=t("sim_soglia_lbl"))
 
         def disponi_riepilogo(w, _h):
             riepilogo.coords(r_linea, x0, px(76), w - x0, px(76))
@@ -1187,8 +1185,9 @@ class MTGAEventApp:
             riepilogo.itemconfigure(r_media, text=vs_shop(m), fill=colore, font=font(13, True))
             accoda(r_media, r_verdetto, px(12))
 
-            riepilogo.itemconfigure(r_valori[0], text=self._parola_buste(res["tot_buste"]))
-            riepilogo.itemconfigure(r_etichette[0], text=t("sim_questa_lbl", d=vs_shop(res["differenza_buste"])))
+            # Le buste vinte sono già nel riquadro in alto: qui solo come è andata rispetto allo shop
+            riepilogo.itemconfigure(r_valori[0], text=vs_shop(res["differenza_buste"]))
+            riepilogo.itemconfigure(r_etichette[0], text=t("sim_questa_lbl"))
             riepilogo.itemconfigure(r_valori[1], text=t("sim_run_val", n=self._num(res["num_eventi"])))
             riepilogo.itemconfigure(r_etichette[1], text=t("sim_run_oro", n=self._num(res["ingressi_oro"])),
                                     fill=Tema.ORO)
