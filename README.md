@@ -11,7 +11,7 @@ Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.
   - *spendable currency* — gems received minus the entry cost (2,500 gold ≈ 500 gems): this is what funds the next entries;
   - *including packs* — the same, counting each pack at its store price (200 gems), only to compare profitability.
 
-  The Balance column shows one word: **Loss** (red, a loss even counting packs) · **Even** / **Packs only** (orange, break-even or positive only thanks to packs) · **Profit** (green, the gems alone pay the entry back) · **Max** (bright gold, 7 wins, with ★ next to the score). The exact numbers are in the **?**. Play-In Points have no store price and are never converted.
+  The Balance column shows one word: **Loss** (red, a loss even counting packs) · **Even** / **Packs value** (orange, break-even or positive only thanks to packs) · **Profit** (green, the gems alone pay the entry back) · **Max** (bright gold, 7 wins, with ★ next to the score). The exact numbers are in the **?**. Play-In Points have no store price and are never converted.
 - **Stats by deck:** The **Decks** button shows runs, match win rate, events won, packs and gems for each deck, so you can see which deck is actually worth bringing to the event.
 - **Gem balance across months:** Gems won in one month and spent in the next are tracked correctly.
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (every 10 packs the shop adds a Golden Pack, counted as one pack). Below the bars: what a pack really cost you in gold and a rough count of the wildcards guaranteed by the wildcard track (1 every 6 packs, mythic every 30).
