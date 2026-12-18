@@ -363,6 +363,25 @@ def _forme_icona(tipo):
             (_coppie(5, 20.5, 21, 20.5, 21, 24.5, 5, 24.5), "#F0B95B"),
             (_coppie(13, 8.5, 17.5, 13, 13, 17.5, 8.5, 13), "#FFE0A0"),
         ]
+    if tipo in ("wc_rara", "wc_mitica"):
+        # Wildcard: carta con il bordo del colore della rarità e la gemma della rarità al centro
+        chiaro, scuro, gemma = (
+            ("#F2C75C", "#8A6414", "#FFE7A3") if tipo == "wc_rara" else ("#FF8A4C", "#9A3412", "#FFD0B0"))
+        carta = _coppie(7, 1.5, 19, 1.5, 21.5, 4, 21.5, 22, 19, 24.5, 7, 24.5, 4.5, 22, 4.5, 4)
+        interno = _coppie(7.8, 3.6, 18.2, 3.6, 19.6, 5, 19.6, 21, 18.2, 22.4, 7.8, 22.4, 6.4, 21, 6.4, 5)
+        return [
+            (carta, chiaro),
+            (interno, "#1A1F2E"),
+            (_coppie(13, 6.5, 18, 13, 13, 19.5, 8, 13), scuro),
+            (_coppie(13, 7.8, 16.8, 13, 13, 18.2, 9.2, 13), chiaro),
+            (_coppie(13, 9.6, 15.2, 13, 13, 13, 10.8, 13), gemma),
+        ]
+    if tipo in ("cartella", "cartella_hover"):
+        colore = "#C3CAD9" if tipo == "cartella" else "#FFFFFF"
+        return [
+            (_coppie(3, 6, 10, 6, 12, 8.5, 23, 8.5, 23, 21, 3, 21), colore),
+            (_coppie(4.6, 11.5, 21.4, 11.5, 21.4, 19.4, 4.6, 19.4), "#2A3347" if tipo == "cartella" else "#3A4560"),
+        ]
     stella = []
     for i in range(10):
         a, r = -math.pi / 2 + i * math.pi / 5, 7 if i % 2 == 0 else 3
@@ -1592,6 +1611,49 @@ class MenuTendina(Tela):
             except tk.TclError:
                 pass
             self._popup = None
+
+
+class BottoneIcona(Tela):
+    """Pulsante rotondo con sola icona, nello stile dei menu a tendina (es. apri cartella)."""
+
+    def __init__(self, parent, anim, tipo_icona, command, sfondo=Tema.SFONDO, lato=36):
+        self._lato = px(lato)
+        super().__init__(parent, anim, sfondo, width=self._lato, height=self._lato, cursor="hand2", takefocus=1)
+        self.command = command
+        self._hover = 0.0
+        self._rett = Rettangolo(self, self._lato // 2, Tema.CONTROLLO, sfondo, Tema.BORDO)
+        self._rett.posiziona(0, 0, self._lato, self._lato)
+        lato_icona = px(20)
+        self._immagini = (icona(tipo_icona, lato_icona, Tema.CONTROLLO),
+                          icona(tipo_icona + "_hover", lato_icona, Tema.CONTROLLO))
+        self._icona = self.create_image(self._lato // 2, self._lato // 2, image=self._immagini[0])
+        self.bind("<Enter>", lambda _e: self._verso(1.0, 140))
+        self.bind("<Leave>", lambda _e: self._verso(0.0, 220))
+        self.bind("<ButtonRelease-1>", self._rilascia)
+        self.bind("<space>", lambda _e: self.command())
+        self.bind("<Return>", lambda _e: self.command())
+        self.bind("<FocusIn>", lambda _e: self._colora())
+        self.bind("<FocusOut>", lambda _e: self._colora())
+
+    def _verso(self, arrivo, durata):
+        partenza = self._hover
+
+        def passo(t):
+            self._hover = partenza + (arrivo - partenza) * t
+            self._colora()
+
+        self.anima("hover", durata, passo)
+
+    def _colora(self):
+        bordo = mescola(Tema.BORDO, Tema.TESTO_3, self._hover)
+        if self.focus_get() is self:
+            bordo = Tema.TESTO_3
+        self._rett.colora(bordo=bordo)
+        self.itemconfigure(self._icona, image=self._immagini[1 if self._hover > 0.5 else 0])
+
+    def _rilascia(self, e):
+        if 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height():
+            self.command()
 
 
 class SelettoreLingua(Tela):

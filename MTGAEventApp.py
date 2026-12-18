@@ -95,10 +95,30 @@ class SchedaShop(ui.Scheda):
                 "testo": self.create_text(0, y, font=font(13, True), fill=Tema.TESTO, anchor="w"),
             })
         self._spazio = px(200)
-        # Micro-testo: costo reale di una busta e wildcard garantite dalla ruota
+        # In basso: a sinistra il costo reale di una busta, a destra le wildcard garantite dalla ruota
         self._nota = self.create_text(px(20), px(130), font=font(11), fill=Tema.TESTO_3, anchor="w", text="")
+        lato = px(20)
+        self._wc, self._icone_wc = [], []
+        for tipo, colore in (("wc_rara", "#F2C75C"), ("wc_mitica", "#FF8A4C")):
+            self._icone_wc.append(ui.icona(tipo, lato, Tema.SCHEDA))
+            self._wc.append((
+                self.create_image(0, 0, image=self._icone_wc[-1], anchor="w", state="hidden"),
+                self.create_text(0, 0, font=font(12, True), fill=colore, anchor="w", text="", state="hidden"),
+            ))
+
+    def _disponi_wc(self, w):
+        x = w - px(20)
+        for img, testo in reversed(self._wc):
+            bbox = self.bbox(testo)
+            largo = (bbox[2] - bbox[0]) if bbox else 0
+            x -= largo
+            self.coords(testo, x, px(130))
+            x -= px(24)
+            self.coords(img, x, px(130))
+            x -= px(14)
 
     def disponi(self, w, _h):
+        self._disponi_wc(w)
         estremi = [self.bbox(b["testo"]) for b in self._barre]
         testo = max((e[2] - e[0] for e in estremi if e), default=0)
         self._spazio = max(px(40), w - px(76) - px(10) - testo - px(20))
@@ -140,10 +160,13 @@ class SchedaShop(ui.Scheda):
         if analisi["oro_per_busta"]:
             parti.append(t("shop_costo_busta", oro=MTGAEventApp._num(analisi["oro_per_busta"]),
                            shop=MTGAEventApp._num(EventManager.costo_busta_shop)))
-        rare, mitiche = analisi["wildcard"]
-        if rare or mitiche:
-            parti.append(t("shop_wildcard_m" if mitiche else "shop_wildcard", r=rare, m=mitiche))
         self.itemconfigure(self._nota, text="  ·  ".join(parti))
+
+        # Wildcard della ruota: stima (~), icona della rarità e numero
+        stato = "normal" if analisi["buste_vinte"] else "hidden"
+        for (img, testo), n in zip(self._wc, analisi["wildcard"]):
+            self.itemconfigure(testo, text=f"~{n}" if n else "0", state=stato)
+            self.itemconfigure(img, state=stato)
 
         self.disponi(self.winfo_width(), self.winfo_height())
         for b, valore in zip(self._barre, (vinte, shop + golden)):
@@ -310,6 +333,7 @@ class MTGAEventApp:
             command=self._cambia_mazzo, larghezza=220
         )
         self.menu_mazzo.pack(side=tk.LEFT, padx=(px(10), 0))
+        ui.BottoneIcona(testata, self.anim, "cartella", self._apri_cartella_dati).pack(side=tk.LEFT, padx=(px(10), 0))
 
         ui.SelettoreLingua(
             testata, self.anim, i18n.lingua(), self._cambia_lingua
@@ -358,10 +382,6 @@ class MTGAEventApp:
         self.btn_importa.pack(side=tk.RIGHT)
         ui.Bottone(
             barra, self.anim, t("btn_mazzi"), self._apri_riepilogo_mazzi,
-            sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
-        ).pack(side=tk.RIGHT, padx=(0, px(8)))
-        ui.Bottone(
-            barra, self.anim, t("btn_cartella"), self._apri_cartella_dati,
             sfondo=Tema.SCHEDA, altezza=32, dim=12, margine=13
         ).pack(side=tk.RIGHT, padx=(0, px(8)))
         ui.Interruttore(
@@ -1250,10 +1270,7 @@ class MTGAEventApp:
             riepilogo.itemconfigure(r_media, text=vs_shop(m), fill=colore, font=font(13, True))
             accoda(r_media, r_verdetto, px(12))
             basso, alto = res["range_buste"]
-            shop = t("sim_shop_rif", n=self._num(res["media_buste_shop"]))
-            if res["media_golden_shop"]:
-                shop += t("sim_shop_golden", g=self._num(res["media_golden_shop"]))
-            riepilogo.itemconfigure(r_range, text=t("sim_range", a=self._num(basso), b=self._num(alto)) + "  ·  " + shop)
+            riepilogo.itemconfigure(r_range, text=t("sim_range", a=self._num(basso), b=self._num(alto)))
 
             # Le buste vinte sono già nel riquadro in alto: qui solo come è andata rispetto allo shop
             riepilogo.itemconfigure(r_valori[0], text=vs_shop(res["differenza_buste"]))
