@@ -1035,7 +1035,7 @@ class MTGAEventApp:
         riepilogo = ui.Scheda(corpo, self.anim, height=px(124))
         riepilogo.pack(fill=tk.X, pady=(0, px(10)))
         x0 = px(20)
-        col_x = (x0, px(300), px(530))
+        col_x = (x0, px(320), px(550))
         r_domanda = riepilogo.create_text(x0, px(22), anchor="w", font=font(13), fill=Tema.TESTO_2,
                                           text=t("sim_domanda"))
         r_verdetto = riepilogo.create_text(x0, px(50), anchor="w", font=font(15), fill=Tema.TESTO_3,
@@ -1173,22 +1173,22 @@ class MTGAEventApp:
             riquadri["pip"].imposta(res["tot_pip"])
             riquadri["oro"].imposta(res["oro_speso"])
 
-            # La risposta grande è la media: una sola simulazione dipende troppo dalla fortuna
-            m = round(res["media_diff_buste"])
-            if m > 0:
-                verdetto, colore = t("sim_si", n=self._parola_buste(m)), Tema.VERDE
-            elif m < 0:
-                verdetto, colore = t("sim_no", n=self._parola_buste(-m)), Tema.ROSSO
-            else:
-                verdetto, colore = t("sim_pari"), Tema.ARANCIO
-            riepilogo.itemconfigure(r_verdetto, text=verdetto, fill=colore, font=font(22, True))
-            riepilogo.itemconfigure(r_media, text=t("sim_in_media", c=res["media_cicli"]))
-            accoda(r_media, r_verdetto, px(10))
+            # In grande le buste che farai in media (una sola simulazione dipende troppo dalla fortuna);
+            # accanto, in piccolo, il confronto con lo shop
+            def vs_shop(d):
+                if d == 0:
+                    return t("sim_come_shop")
+                return t("sim_vs_shop", d=("+" if d > 0 else "−") + self._num(abs(d)))
 
-            diff = res["differenza_buste"]
-            segno = "+" if diff > 0 else ("−" if diff < 0 else "")
-            riepilogo.itemconfigure(r_valori[0], text=segno + self._parola_buste(abs(diff)))
-            riepilogo.itemconfigure(r_etichette[0], text=t("sim_questa_lbl"))
+            m = round(res["media_diff_buste"])
+            colore = Tema.VERDE if m > 0 else (Tema.ROSSO if m < 0 else Tema.ARANCIO)
+            riepilogo.itemconfigure(r_verdetto, text=t("sim_buste_medie", n=self._num(round(res["media_buste"]))),
+                                    fill=Tema.BUSTA, font=font(22, True))
+            riepilogo.itemconfigure(r_media, text=vs_shop(m), fill=colore, font=font(13, True))
+            accoda(r_media, r_verdetto, px(12))
+
+            riepilogo.itemconfigure(r_valori[0], text=self._parola_buste(res["tot_buste"]))
+            riepilogo.itemconfigure(r_etichette[0], text=t("sim_questa_lbl", d=vs_shop(res["differenza_buste"])))
             riepilogo.itemconfigure(r_valori[1], text=t("sim_run_val", n=self._num(res["num_eventi"])))
             riepilogo.itemconfigure(r_etichette[1], text=t("sim_run_oro", n=self._num(res["ingressi_oro"])),
                                     fill=Tema.ORO)
