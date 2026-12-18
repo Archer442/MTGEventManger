@@ -16,8 +16,8 @@ Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.
 - **Gem balance across months:** Gems won in one month and spent in the next are tracked correctly.
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (every 10 packs the shop adds a Golden Pack, counted as one pack). Below the bars: what a pack really cost you in gold and a rough count of the wildcards guaranteed by the wildcard track (1 every 6 packs, mythic every 30).
 - **Deck filter:** next to the month menu, pick a deck to see its own win rate, gold spent, packs and runs. Gem balance and gem entries always stay account-wide.
-- **Data folder button:** opens the folder with your monthly files and settings.
-- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and shows in big the packs you'll get on average over 500 simulations, with the difference against buying them in the shop next to it and the likely range (8 simulations out of 10); below it you see the single simulation shown in the table, how the runs were paid, and the match win rate from which events pay off (54% with the current rewards, Golden Packs included). The **?** explains every number.
+- **Data folder button:** the small folder button next to the menus opens the folder with your monthly files and settings.
+- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and shows in big the packs you'll get on average over 500 simulations, with the difference against the shop next to it and the likely range below (10th–90th percentile). Underneath you see how the single simulation in the table went and how its runs were paid. The **?** explains every number, including the match win rate from which events beat the shop (54% with the current rewards, Golden Packs included).
 - **Monthly & Lifetime views:** Track performance across every recorded month.
 - **English / Italian UI:** Switch languages from the flag menu in the top-right corner.
 
@@ -31,6 +31,12 @@ Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.
 - The entry currency is read from the payment MTGA records when you join (`EventPayEntry` → Gold or Gems), so runs paid with Gems are no longer logged as Gold.
 - After the first read, only the new part of `Player.log` is analysed, so the app stays responsive while you play.
 - If you delete an imported run, it will not be imported again.
+
+## Known limitations
+- Only **Standard Event BO1** is tracked: BO3, other formats and other events are ignored.
+- The entry currency is read when you join the event. If the app was closed when you joined and MTGA has already replaced that log (it keeps only the current and the previous session), the currency can't be read: check the run and fix it with **Edit** if needed.
+- The rewards table is fixed in the code. If Wizards changes the prizes of the event, the numbers need an update.
+- The wildcard count only includes the wildcard track (1 every 6 packs opened, every 5th one mythic), not the wildcards you may find inside the packs.
 
 ## Your data
 Everything is stored locally in `Documents\MTGA_Event_Manager\dati`: one text file per month (`eventi_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional) plus the list of imported runs. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
@@ -61,6 +67,11 @@ Users on an older version will see the **Update available** button the next time
 
 ## SmartScreen Notice
 Because the `.exe` is unsigned, Windows Defender SmartScreen may show a warning on first launch. Click **More info → Run anyway** (the full source code is available in this repository if you prefer to run it with Python).
+
+## About this project
+I play a lot of Standard Event BO1 and wanted a clear answer to one question: is my gold actually worth more in events than in the shop? I couldn't find a tool that answered it, so I made this one for myself and decided to share it.
+
+I came up with the features, decided how runs should be valued and tested every version on my own runs and logs. Much of the code was written with an AI coding assistant (Claude). If something looks wrong, please open an issue.
 
 ## Disclaimer
 MTGA Event Manager is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. It is not approved or endorsed by Wizards. Portions of the materials used (such as the wildcard images, taken from MTG Arena Zone) are property of Wizards of the Coast. ©Wizards of the Coast LLC.
