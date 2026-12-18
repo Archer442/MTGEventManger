@@ -3,7 +3,7 @@
 A lightweight, standalone Windows desktop app to track your **MTG Arena Standard Event BO1** economy and see whether you are actually beating the Store — no overlays, no accounts, no background bloat.
 
 ## Download
-Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.com/Mira049/MTGEventMangerr/releases/latest) and run it — no installation needed. Your data is kept when you replace the `.exe` with a newer version. When a new version is published, the app shows an **Update available** button at the top (it only opens the download page; nothing is downloaded automatically).
+Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.com/Archer442/MTGEventManger/releases/latest) and run it — no installation needed. Your data is kept when you replace the `.exe` with a newer version. When a new version is published, the app shows an **Update available** button at the top (it only opens the download page; nothing is downloaded automatically).
 
 ## Features
 - **Automatic log import:** Reads MTGA's `Player.log` in the background (while the app is open) and imports completed Standard Event BO1 runs with their entry currency (Gold or Gems), the deck you played and the rewards.
@@ -42,7 +42,7 @@ Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.
 Everything is stored locally in `Documents\MTGA_Event_Manager\dati`: one text file per month (`eventi_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional) plus the list of imported runs. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
 
 ## Reporting a bug
-Open an [issue](https://github.com/Mira049/MTGEventMangerr/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.
+Open an [issue](https://github.com/Archer442/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.
 
 ## Run from source
 Requires Python 3.10+ on Windows (Tkinter is included with the standard installer). No extra packages are needed.
