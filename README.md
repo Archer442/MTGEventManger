@@ -73,5 +73,8 @@ I play a lot of Standard Event BO1 and wanted a clear answer to one question: is
 
 I came up with the features, decided how runs should be valued and tested every version on my own runs and logs. Much of the code was written with an AI coding assistant (Claude). If something looks wrong, please open an issue.
 
+## License
+The code is released under the [MIT License](LICENSE). It does not cover Magic: The Gathering names and images, which belong to Wizards of the Coast (see below).
+
 ## Disclaimer
 MTGA Event Manager is unofficial Fan Content permitted under the Wizards of the Coast Fan Content Policy. It is not approved or endorsed by Wizards. Portions of the materials used (such as the wildcard images, taken from MTG Arena Zone) are property of Wizards of the Coast. ©Wizards of the Coast LLC.
