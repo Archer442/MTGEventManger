@@ -16,6 +16,8 @@ import tkinter.font as tkfont
 import zlib
 from functools import lru_cache
 
+import i18n
+
 
 # =============================================================================
 # TEMA
@@ -881,7 +883,9 @@ class Campo(Tela):
 
 
 def formatta(numero):
-    return f"{int(round(numero)):,}".replace(",", ".")
+    """Separatore delle migliaia della lingua attiva: 45.000 in italiano, 45,000 in inglese."""
+    testo = f"{int(round(numero)):,}"
+    return testo if i18n.lingua() == "en" else testo.replace(",", ".")
 
 
 class Riquadro(Scheda):

@@ -186,7 +186,7 @@ TESTI = {
         "sim_run_gemme": " · {n} with gems",
         "sim_aiuto_titolo": "How to read the simulation",
         "sim_sp_shop": "You spent {oro} gold. With the same gold, the shop would sell you {shop} packs.",
-        "sim_sp_golden": "It would also give you {n} Golden Pack, each counted as one pack in the comparison.",
+        "sim_sp_golden": "It would also give you {n} Golden Pack, each counted as one pack: {tot} packs in total, the figure the comparison uses.",
         "sim_sp_eventi": "Playing events instead, you played {n} runs: {ro} paid with gold and {rg} paid with "
                          "the gems you won, which are reinvested automatically. You won {vinte} packs in total: "
                          "{diff} compared with the shop. These are the runs in the table.",
@@ -376,7 +376,7 @@ TESTI = {
         "sim_run_gemme": " · {n} con gemme",
         "sim_aiuto_titolo": "Come leggere la simulazione",
         "sim_sp_shop": "Hai speso {oro} oro. Con lo stesso oro, nello shop compreresti {shop} buste.",
-        "sim_sp_golden": "Avresti anche {n} Golden Pack, che nel confronto contano come una busta ciascuna.",
+        "sim_sp_golden": "Avresti anche {n} Golden Pack, che contano come una busta ciascuna: in tutto {tot} buste, il numero usato nel confronto.",
         "sim_sp_eventi": "Giocando gli eventi, invece, hai fatto {n} run: {ro} pagate in oro e {rg} pagate con "
                          "le gemme vinte, che vengono reinvestite in automatico. In totale hai vinto {vinte} buste: "
                          "{diff} rispetto allo shop. Sono le run nella tabella.",

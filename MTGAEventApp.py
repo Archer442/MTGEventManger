@@ -1125,13 +1125,13 @@ class MTGAEventApp:
         r_verdetto = riepilogo.create_text(x0, px(50), anchor="w", font=font(15), fill=Tema.TESTO_3,
                                            text=t("sim_intro"))
         r_media = riepilogo.create_text(0, px(54), anchor="w", font=font(12), fill=Tema.TESTO_2, text="")
-        r_range = riepilogo.create_text(x0, px(76), anchor="w", font=font(11), fill=Tema.TESTO_3, text="")
+        r_range = riepilogo.create_text(x0, px(77), anchor="w", font=font(12), fill=Tema.TESTO_2, text="")
         r_linea = riepilogo.create_line(x0, px(96), x0, px(96), fill=Tema.BORDO)
         r_valori = [riepilogo.create_text(x, px(114), anchor="w", font=font(14, True), fill=Tema.TESTO, text="")
                     for x in col_x]
-        r_etichette = [riepilogo.create_text(x, px(132), anchor="w", font=font(11), fill=Tema.TESTO_2, text="")
+        r_etichette = [riepilogo.create_text(x, px(132), anchor="w", font=font(12), fill=Tema.TESTO_2, text="")
                        for x in col_x]
-        r_gemme = riepilogo.create_text(0, px(132), anchor="w", font=font(11), fill=Tema.GEMMA, text="")
+        r_gemme = riepilogo.create_text(0, px(132), anchor="w", font=font(12), fill=Tema.GEMMA, text="")
         r_aiuto = (riepilogo.create_oval(0, 0, 0, 0, outline="#3F4A60", width=max(1, px(1)), state="hidden",
                                          tags="aiuto_sim"),
                    riepilogo.create_text(0, 0, text="?", font=font(11, True), fill=Tema.TESTO_3, state="hidden",
@@ -1171,7 +1171,8 @@ class MTGAEventApp:
             m = res["media_diff_buste"]
             paragrafi = [t("sim_sp_shop", oro=self._num(res["oro_speso"]), shop=res["buste_shop"])]
             if res["golden_pack_shop"]:
-                paragrafi[0] += " " + t("sim_sp_golden", n=res["golden_pack_shop"])
+                paragrafi[0] += " " + t("sim_sp_golden", n=res["golden_pack_shop"],
+                                         tot=res["buste_shop"] + res["golden_pack_shop"])
             paragrafi += [
                 t("sim_sp_eventi", n=res["num_eventi"], ro=res["ingressi_oro"], rg=res["ingressi_gemme"],
                   vinte=res["tot_buste"], diff=self._segno(res["differenza_buste"])),
