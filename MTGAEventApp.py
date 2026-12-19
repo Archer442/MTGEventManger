@@ -1076,6 +1076,82 @@ class MTGAEventApp:
         finestra.apri(tabella, dimensioni=(px(880), px(460)))
         tabella.imposta_righe(righe, cascata=True)
 
+    def _apri_tabella_winrate(self, parent, wr_attuale=None):
+        """Buste medie ogni 10.000 oro per ogni win rate, contro lo shop: valori esatti, nessuna simulazione."""
+        oro = 10000
+        righe, shop, autosufficiente = self.manager.tabella_winrate(oro=oro)
+        soglia = self.manager.soglia_convenienza()
+        wr_tu = round(wr_attuale) if wr_attuale is not None else None
+
+        finestra = ui.Finestra(parent, self.anim, t("tab_wr_titolo"), sfondo=Tema.SCHEDA)
+        finestra.resizable(False, False)
+        interno = tk.Frame(finestra, bg=Tema.SCHEDA, padx=px(26), pady=px(22))
+        interno.pack(fill=tk.BOTH, expand=True)
+        tk.Label(interno, text=t("tab_wr_titolo"), bg=Tema.SCHEDA, fg=Tema.TESTO, font=font(18, True),
+                 padx=0).pack(anchor="w")
+        tk.Label(interno, text=t("tab_wr_sotto", oro=self._num(oro), n=self._num(oro // self.manager.costo_oro),
+                                 shop=self._dec(shop)),
+                 bg=Tema.SCHEDA, fg=Tema.TESTO_2, font=font(12), justify="left", wraplength=px(560),
+                 padx=0).pack(anchor="w", pady=(px(4), px(14)))
+
+        alto_riga, testa = px(25), px(24)
+        w = px(580)
+        h = testa + alto_riga * len(righe)
+        tela = tk.Canvas(interno, bg=Tema.SCHEDA, width=w, height=h, highlightthickness=0, bd=0)
+        tela.pack(anchor="w")
+
+        x_wr, x_buste, x_diff, x_barra, x_fine = 0, px(120), px(200), px(220), w - px(96)
+        for x, testo, anchor in ((x_wr, t("tab_wr_col_wr"), "w"), (x_buste, t("tab_wr_col_buste"), "e"),
+                                 (x_diff, t("tab_wr_col_diff"), "e")):
+            tela.create_text(x, testa // 2, text=testo, anchor=anchor, font=font(11), fill=Tema.TESTO_3)
+        tela.create_line(0, testa - px(2), w, testa - px(2), fill=Tema.BORDO)
+
+        negativo = max(0.0, -min(d for _wr, _b, d in righe))
+        positivo = max(0.1, max(d for _wr, _b, d in righe))
+        zero = x_barra + (x_fine - x_barra) * negativo / (negativo + positivo)
+        scala = (x_fine - x_barra) / (negativo + positivo)
+        tela.create_line(zero, testa, zero, h, fill=Tema.BORDO)
+
+        def segno(d):
+            testo = self._dec(abs(round(d, 1)))
+            return ("+" if d > 0 else "−") + testo if round(d, 1) != 0 else "0"
+
+        for i, (wr, buste, diff) in enumerate(righe):
+            y0 = testa + i * alto_riga
+            cy = y0 + alto_riga // 2
+            evidenzia = wr == soglia or wr == wr_tu
+            if evidenzia:
+                tela.create_rectangle(0, y0 + px(1), w, y0 + alto_riga - px(1), fill="#1F2A3F", outline="")
+            colore = Tema.VERDE if diff > 0.05 else (Tema.ROSSO if diff < -0.05 else Tema.ARANCIO)
+            tela.create_text(x_wr + px(8), cy, text=f"{wr}%", anchor="w", font=font(12, evidenzia),
+                             fill=Tema.TESTO)
+            tela.create_text(x_buste, cy, text=self._dec(round(buste, 1)), anchor="e", font=font(12),
+                             fill=Tema.BUSTA)
+            tela.create_text(x_diff, cy, text=segno(diff), anchor="e", font=font(12, True), fill=colore)
+            lungo = max(px(2), abs(diff) * scala)
+            x1, x2 = (zero, zero + lungo) if diff >= 0 else (zero - lungo, zero)
+            tela.create_rectangle(x1, cy - px(5), x2, cy + px(5), fill=colore, outline="")
+            etichette = [t("tab_wr_soglia")] if wr == soglia else []
+            if wr == wr_tu:
+                etichette.append(t("tab_wr_tu"))
+            if etichette:
+                tela.create_text(w - px(4), cy, text=" · ".join(etichette), anchor="e", font=font(11),
+                                 fill=Tema.ORO if wr == wr_tu else Tema.TESTO_2)
+
+        note = [t("tab_wr_nota")]
+        if autosufficiente:
+            note.insert(0, t("tab_wr_auto", p=autosufficiente))
+        for i, testo in enumerate(note):
+            tk.Label(interno, text=testo, bg=Tema.SCHEDA, fg=Tema.TESTO_2 if i == 0 and autosufficiente else Tema.TESTO_3,
+                     font=font(12 if i == 0 and autosufficiente else 11), justify="left", wraplength=px(560),
+                     padx=0).pack(anchor="w", pady=(px(14) if i == 0 else px(6), 0))
+
+        ok = ui.Bottone(interno, self.anim, t("btn_ok"), finestra.chiudi, stile="primario", sfondo=Tema.SCHEDA)
+        ok.pack(anchor="e", pady=(px(16), 0))
+        finestra.bind("<Return>", lambda _e: finestra.chiudi())
+        finestra.bind("<Escape>", lambda _e: finestra.chiudi())
+        finestra.apri(ok)
+
     def _apri_dialog_simulazione(self):
         """Simulatore Monte Carlo con reinvestimento automatico delle gemme."""
         sim = ui.Finestra(self.root, self.anim, t("sim_titolo"), modale=False)
@@ -1126,6 +1202,11 @@ class MTGAEventApp:
                                            text=t("sim_intro"))
         r_media = riepilogo.create_text(0, px(54), anchor="w", font=font(12), fill=Tema.TESTO_2, text="")
         r_range = riepilogo.create_text(x0, px(77), anchor="w", font=font(12), fill=Tema.TESTO_2, text="")
+        # Accanto al range: wildcard medie della ruota (icona + numero), per rispondere a "quante ne faccio?"
+        icone_wc = [ui.icona(tipo, px(20), Tema.SCHEDA) for tipo in ("wc_rara", "wc_mitica")]
+        r_wc = [(riepilogo.create_image(0, px(77), image=img, anchor="w", state="hidden"),
+                 riepilogo.create_text(0, px(77), anchor="w", font=font(12, True), fill=colore, text="", state="hidden"))
+                for img, colore in zip(icone_wc, ("#F2C75C", "#FF8A4C"))]
         r_linea = riepilogo.create_line(x0, px(96), x0, px(96), fill=Tema.BORDO)
         r_valori = [riepilogo.create_text(x, px(114), anchor="w", font=font(14, True), fill=Tema.TESTO, text="")
                     for x in col_x]
@@ -1180,6 +1261,7 @@ class MTGAEventApp:
                   mb=self._dec(res["media_buste"]), md=("+" if m > 0 else ("−" if m < 0 else "")) + self._dec(abs(m))),
                 t("sim_sp_soglia", p=soglia, wr=self._wr(stato["wr"]),
                   verdetto=t("sim_sopra" if stato["wr"] >= soglia else "sim_sotto")),
+                t("sim_sp_wc", r=stato["wc"][0], m=stato["wc"][1]),
                 t("sim_sp_nota"),
             ]
             finestra = ui.Finestra(sim, self.anim, t("sim_aiuto_titolo"), sfondo=Tema.SCHEDA)
@@ -1272,6 +1354,14 @@ class MTGAEventApp:
             accoda(r_media, r_verdetto, px(12))
             basso, alto = res["range_buste"]
             riepilogo.itemconfigure(r_range, text=t("sim_range", a=self._num(basso), b=self._num(alto)))
+            stato["wc"] = self.manager.stima_wildcard_ruota(round(res["media_buste"]))
+            precedente, spazio = r_range, px(18)
+            for (img, testo), n in zip(r_wc, stato["wc"]):
+                riepilogo.itemconfigure(img, state="normal")
+                riepilogo.itemconfigure(testo, text=f"~{n}" if n else "0", state="normal")
+                accoda(img, precedente, spazio)
+                accoda(testo, img, px(4))
+                precedente, spazio = testo, px(12)
 
             # Le buste vinte sono già nel riquadro in alto: qui solo come è andata rispetto allo shop
             riepilogo.itemconfigure(r_valori[0], text=vs_shop(res["differenza_buste"]))
@@ -1292,6 +1382,15 @@ class MTGAEventApp:
 
         btn_simula = ui.Bottone(comandi, self.anim, t("btn_simula_ok"), esegui, stile="primario", margine=26)
         btn_simula.pack(side=tk.RIGHT)
+
+        def apri_tabella():
+            try:
+                wr = float(var_wr.get().strip().replace(",", "."))
+            except ValueError:
+                wr = None
+            self._apri_tabella_winrate(sim, wr)
+
+        ui.Bottone(comandi, self.anim, t("btn_tab_wr"), apri_tabella).pack(side=tk.RIGHT, padx=(0, px(10)))
 
         sim.bind("<Return>", esegui)
         sim.apri(campo_qta.entry, dimensioni=(px(880), px(650)))

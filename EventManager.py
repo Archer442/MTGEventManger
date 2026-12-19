@@ -913,27 +913,46 @@ class EventManager:
         ogni `buste_per_golden` (contata come una busta).
         """
         buste_shop = self.costo_oro / self.costo_busta_shop * (1 + 1 / self.buste_per_golden)
-
-        def buste_per_ingresso_oro(p):
-            esiti, cumulata = self._distribuzione_esiti(p)
-            gemme = buste = precedente = 0.0
-            for (v, _s), c in zip(esiti, cumulata):
-                g, b, _pip = self.ricompense[v]
-                gemme += (c - precedente) * g
-                buste += (c - precedente) * b
-                precedente = c
-            if gemme >= self.costo_gemme:
-                return float("inf")
-            return buste / (1 - gemme / self.costo_gemme)
-
         basso, alto = 0.0, 1.0
         for _ in range(40):
             mezzo = (basso + alto) / 2
-            if buste_per_ingresso_oro(mezzo) >= buste_shop:
+            if self.buste_per_ingresso_oro(mezzo) >= buste_shop:
                 alto = mezzo
             else:
                 basso = mezzo
         return ceil(alto * 100)    # primo win rate intero già in attivo
+
+    def _medie_per_run(self, p):
+        """(gemme, buste) medie di una run con probabilità p di vincere ogni partita."""
+        esiti, cumulata = self._distribuzione_esiti(p)
+        gemme = buste = precedente = 0.0
+        for (v, _s), c in zip(esiti, cumulata):
+            g, b, _pip = self.ricompense[v]
+            gemme += (c - precedente) * g
+            buste += (c - precedente) * b
+            precedente = c
+        return gemme, buste
+
+    def buste_per_ingresso_oro(self, p):
+        """Buste che rende in media un ingresso in oro, reinvestendo all'infinito le gemme vinte
+        (inf se le gemme medie di una run bastano già a pagare la successiva)."""
+        gemme, buste = self._medie_per_run(p)
+        if gemme >= self.costo_gemme:
+            return float("inf")
+        return buste / (1 - gemme / self.costo_gemme)
+
+    def tabella_winrate(self, da=48, a=66, oro=10000):
+        """Per ogni win rate intero: (win rate, buste medie, differenza con lo shop) spendendo `oro`.
+        Restituisce anche il primo win rate da cui le gemme vinte pagano da sole la run successiva."""
+        ingressi = oro / self.costo_oro
+        shop = oro / self.costo_busta_shop * (1 + 1 / self.buste_per_golden)
+        righe = []
+        for wr in range(da, a + 1):
+            buste = self.buste_per_ingresso_oro(wr / 100) * ingressi
+            righe.append((wr, buste, buste - shop))
+        autosufficiente = next(
+            (wr for wr in range(a + 1, 101) if self._medie_per_run(wr / 100)[0] >= self.costo_gemme), None)
+        return righe, shop, autosufficiente
 
     def buste_shop(self, oro):
         """(buste, Golden Pack) che lo shop dà per questo oro: 1 Golden Pack ogni `buste_per_golden` buste."""
