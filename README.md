@@ -2,8 +2,14 @@
 
 A lightweight, standalone Windows desktop app to track your **MTG Arena Standard Event BO1** economy and see whether you are actually beating the Store — no overlays, no accounts, no background bloat.
 
+![Main window](docs/screenshots/dashboard.png)
+
 ## Download
-Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.com/Archer442/MTGEventManger/releases/latest) and run it — no installation needed. Your data is kept when you replace the `.exe` with a newer version. When a new version is published, the app shows an **Update available** button at the top (it only opens the download page; nothing is downloaded automatically).
+1. Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.com/Archer442/MTGEventManger/releases/latest) and run it — no installation needed.
+2. **Windows may show "Windows protected your PC" the first time.** This happens because the `.exe` is not digitally signed (a certificate costs money every year, which doesn't make sense for a free fan project). Click **More info → Run anyway**. Each release links a VirusTotal scan, and the full source code is in this repository if you prefer to run it with Python.
+3. Enable **Detailed Logs** in MTG Arena (see below), so runs can be imported automatically.
+
+Your data is kept when you replace the `.exe` with a newer version. When a new version is published, the app shows an **Update available** button at the top (it only opens the download page; nothing is downloaded automatically).
 
 ## Features
 - **Automatic log import:** Reads MTGA's `Player.log` in the background (while the app is open) and imports completed Standard Event BO1 runs with their entry currency (Gold or Gems), the deck you played and the rewards.
@@ -17,10 +23,19 @@ Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (every 10 packs the shop adds a Golden Pack, counted as one pack). Below the bars: what a pack really cost you in gold and a rough count of the wildcards guaranteed by the wildcard track (1 every 6 packs, mythic every 30).
 - **Deck filter:** next to the month menu, pick a deck to see its own win rate, gold spent, packs and runs. Gem balance and gem entries always stay account-wide.
 - **Data folder button:** the small folder button next to the menus opens the folder with your monthly files and settings.
-- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and shows in big the packs you'll get on average over 500 simulations, with the difference against the shop next to it and the likely range below (10th–90th percentile), together with the average rare and mythic wildcards from the wildcard track. Underneath you see how the single simulation in the table went and how its runs were paid. The **?** explains every number, including the match win rate from which events beat the shop (54% with the current rewards, Golden Packs included).
-- **Packs by win rate:** a table in the simulator shows, for every match win rate from 48% to 66%, the average packs you get for 10,000 gold compared to the shop, and from which win rate the gems you win pay for every next run.
+- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and shows in big the packs you'll get on average over 500 simulations, with the difference against the shop next to it and the likely range below (10th–90th percentile), together with the average rare and mythic wildcards from the wildcard track (wildcards: from v2.3.0). Underneath you see how the single simulation in the table went and how its runs were paid. The **?** explains every number, including the match win rate from which events beat the shop (54% with the current rewards, Golden Packs included).
+- **Packs by win rate** (from v2.3.0)**:** a table in the simulator shows, for every match win rate from 48% to 66%, the average packs you get for 10,000 gold compared to the shop, and from which win rate the gems you win pay for every next run.
 - **Monthly & Lifetime views:** Track performance across every recorded month.
 - **English / Italian UI:** Switch languages from the flag menu in the top-right corner.
+
+## Screenshots
+| Run breakdown (the **?** button) | Simulator |
+|---|---|
+| ![Run breakdown](docs/screenshots/run_explained.png) | ![Simulator](docs/screenshots/simulator.png) |
+
+![Stats by deck](docs/screenshots/decks.png)
+
+*Screenshots use sample data.*
 
 ## Enabling Detailed Logs in MTGA
 1. Open MTG Arena → **Settings** (gear icon, top right) → **Account**.
@@ -65,9 +80,6 @@ The executable is created in `dist\MTGA Event Manager.exe`. Publish it as a file
 3. On GitHub: **Releases → Draft a new release**, create the tag `v2.3.0` (same number, with a leading `v`), write what changed and attach `dist\MTGA Event Manager.exe`. Publish it.
 
 Users on an older version will see the **Update available** button the next time they open the app.
-
-## SmartScreen Notice
-Because the `.exe` is unsigned, Windows Defender SmartScreen may show a warning on first launch. Click **More info → Run anyway** (the full source code is available in this repository if you prefer to run it with Python).
 
 ## About this project
 I play a lot of Standard Event BO1 and wanted a clear answer to one question: is my gold actually worth more in events than in the shop? I couldn't find a tool that answered it, so I made this one for myself and decided to share it.
