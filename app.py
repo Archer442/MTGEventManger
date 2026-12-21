@@ -220,6 +220,26 @@ class ShopCard(ui.Card):
         self.animate(f"bar{b['y']}", 750, step, ease=ui.ease_out_quint)
 
 
+class UpdateStrip(ui.Card):
+    """Strip below the header: tells that a newer release exists, with a download button and a close button."""
+
+    def __init__(self, parent, anim, new_version, on_download, on_close):
+        super().__init__(parent, anim, height=px(46))
+        self._dot = ui.RoundedRect(self, px(4), Theme.GOLD, Theme.CARD)
+        self._message = self.create_text(
+            0, 0, text=t("update_available", v=new_version, current=version.VERSION), anchor="w",
+            font=font(13), fill=Theme.TEXT)
+        self._download = ui.Button(
+            self, anim, t("btn_download"), on_download, style="primary", background=Theme.CARD, height=30, size=12)
+        self._close = ui.Button(self, anim, "✕", on_close, background=Theme.CARD, height=30, size=12, margin=10)
+
+    def layout(self, w, h):
+        self._dot.place_at(px(18), h // 2 - px(4), px(8), px(8))
+        self.coords(self._message, px(36), h // 2)
+        self._close.place(x=w - px(10), y=h // 2, anchor="e")
+        self._download.place(x=w - px(18) - self._close.winfo_reqwidth(), y=h // 2, anchor="e")
+
+
 class MTGAEventApp:
     def __init__(self, root):
         self.root = root
@@ -233,7 +253,7 @@ class MTGAEventApp:
         h = min(px(740), root.winfo_screenheight() - px(100))
         x, y = (root.winfo_screenwidth() - w) // 2, max(0, (root.winfo_screenheight() - h) // 2 - px(30))
         self.root.geometry(f"{w}x{h}+{x}+{y}")
-        self.root.minsize(min(w, px(1000)), min(h, px(630)))
+        self.root.minsize(min(w, px(1040)), min(h, px(630)))
 
         self._set_window_icon()
 
@@ -269,19 +289,21 @@ class MTGAEventApp:
         def finished(result, error):
             if error is None and result:
                 self._available_update = result
-                self._show_update_button()
+                self._show_update_strip()
 
         ui.run_in_background(self.root, version.check_for_updates, finished)
 
-    def _show_update_button(self):
+    def _show_update_strip(self):
         if not self._available_update or not self.top_bar.winfo_exists():
             return
         new_version, url = self._available_update
-        btn = ui.Button(
-            self.top_bar, self.anim, t("update_available", v=new_version), lambda: self._open(url), style="primary"
-        )
-        btn.pack(side=tk.RIGHT, padx=(0, px(10)))
-        btn.fade_in()
+
+        def dismiss():
+            self._available_update = None  # hidden until the next start, even if the language changes
+            strip.destroy()
+
+        strip = UpdateStrip(self.top_bar.master, self.anim, new_version, lambda: self._open(url), dismiss)
+        strip.pack(fill=tk.X, pady=(0, px(12)), after=self.top_bar)
 
     def _columns(self, with_deck=True):
         columns = [
@@ -313,7 +335,7 @@ class MTGAEventApp:
         self.root.title(self._title())
         self._build_ui()
         self.refresh_ui(cascade=True)
-        self._show_update_button()
+        self._show_update_strip()
 
     def _set_window_icon(self):
         """Apply icons/icon.ico to all the windows and to the taskbar (the .exe is supported too)."""
@@ -364,14 +386,14 @@ class MTGAEventApp:
         active_view = "lifetime" if self.manager.mode == "lifetime" else self.manager.selected_month
         self.view_menu = ui.Dropdown(
             top_bar, self.anim, self._view_options(), active_view,
-            command=self._change_view, width=180
+            command=self._change_view, width=150
         )
         self.view_menu.pack(side=tk.LEFT, padx=(px(22), 0))
 
         # Deck filter: statistics and history of the chosen deck only (gems and entries stay account-wide)
         self.deck_menu = ui.Dropdown(
             top_bar, self.anim, self._deck_options(), self._filter_value(),
-            command=self._change_deck, width=220
+            command=self._change_deck, width=200
         )
         self.deck_menu.pack(side=tk.LEFT, padx=(px(10), 0))
         ui.IconButton(top_bar, self.anim, "folder", self._open_data_folder).pack(side=tk.LEFT, padx=(px(10), 0))
@@ -469,7 +491,7 @@ class MTGAEventApp:
         options = [(self.FILTER_ALL, t("filter_all_decks"))]
         for name in decks:
             if name:
-                options.append((name, self._shorten(name, 22)))
+                options.append((name, self._shorten(name, 20)))
             else:
                 options.append((self.FILTER_NO_DECK, t("filter_no_deck")))
         return options
