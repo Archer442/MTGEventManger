@@ -13,7 +13,8 @@ sys.path.insert(0, ROOT)
 
 import i18n
 import paths
-from event_manager import EventManager
+from core.event_types import STANDARD_BO1
+from core.manager import EventManager
 
 
 def course(uid, wins, losses, **extra):
@@ -157,7 +158,7 @@ class TestStorage(WithTempDirs):
     def test_new_rewards_keep_history(self):
         new_rewards = dict(EventManager.rewards)
         new_rewards[7] = (1000, 5, 0)
-        tables = EventManager.reward_tables + [(datetime(2027, 1, 1), new_rewards)]
+        tables = EventManager.reward_tables + ((datetime(2027, 1, 1), new_rewards),)
         with mock.patch.multiple(EventManager, reward_tables=tables, rewards=new_rewards):
             self.assertEqual(self.m.get_event_reward(7, "31/12/2026")[0], 500)
             self.assertEqual(self.m.get_event_reward(7, "01/01/2027")[0], 1000)
@@ -174,6 +175,11 @@ class TestStorage(WithTempDirs):
 
 
 class TestMath(unittest.TestCase):
+    def test_event_type_recognized_by_name(self):
+        for name, expected in (("Constructed_Event_2026", True), ("Trad_Constructed_Event_2026", False),
+                               ("Constructed_BestOf3", False), ("Historic_Constructed_Event", False), (None, False)):
+            self.assertEqual(STANDARD_BO1.matches(name), expected, name)
+
     def test_probabilities_and_threshold(self):
         m = EventManager.__new__(EventManager)
         for p in range(101):

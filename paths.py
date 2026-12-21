@@ -4,6 +4,8 @@ import os
 import re
 import sys
 
+# Folder of the program; with PyInstaller the added files are in sys._MEIPASS
+APP_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 _HOME = os.path.expanduser("~")
 _LOG_IN_PROFILE = os.path.join("AppData", "LocalLow", "Wizards Of The Coast", "MTGA")
 

@@ -70,7 +70,7 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 ## Known limitations
 - Only **Standard Event BO1** is tracked: BO3, other formats and other events are ignored.
 - The entry currency is read when you join the event. If the app was closed when you joined and MTGA has already replaced that log (it keeps only the current and the previous session), the currency can't be read: the run is marked with an orange **?** in the Entry column. Open it with **Edit** and save to confirm or fix it.
-- The rewards table is fixed in the code. If Wizards changes the prizes, a new table with its start date must be added to `reward_tables`; older runs keep the old prizes.
+- The rewards table is fixed in the code. If Wizards changes the prizes, a new table with its start date must be added to `reward_tables` in `core/event_types.py`; older runs keep the old prizes.
 - Upgrading from 2.3.0 or older: a run you typed in by hand because it had not been imported may be imported again once, if it is still in the previous session's log. Delete the duplicate.
 - The wildcard count only includes the wildcard track (1 every 6 packs opened, every 5th one mythic), not the wildcards you may find inside the packs.
 
@@ -93,6 +93,12 @@ Tests:
 python -m unittest discover -s tests
 ```
 
+## Code layout
+- `app.py`: entry point. `paths.py`, `version.py`, `i18n.py`: folders, version and update check, texts in both languages.
+- `core/`: data and calculations, with no graphics. Each type of event (costs, rewards, name in the MTGA log) is described in `core/event_types.py`.
+- `ui/`: reusable graphic components (buttons, tables, menus, icons).
+- `windows/`: the windows of the app.
+
 ## Build the executable
 ```powershell
 pip install pyinstaller
@@ -101,10 +107,10 @@ pyinstaller MTGAEventManager.spec
 The executable is created in `dist`, for the system you are building on.
 
 ## Publishing a new version (maintainers)
-1. Raise `VERSION` in `version.py`, commit and push.
+1. Raise `VERSION` in `version.py` and merge it into `main`.
 2. Push a tag with the same number and a leading `v` (e.g. `v2.4.0`): GitHub Actions runs the tests, builds the Windows and Linux files and publishes the release.
 
-Users on an older version will see the **Update available** button the next time they open the app.
+Users on an older version will see a strip with a **Download** button the next time they open the app.
 
 ## About this project
 I play a lot of Standard Event BO1 and wanted a clear answer to one question: is my gold actually worth more in events than in the shop? I couldn't find a tool that answered it, so I made this one for myself and decided to share it.
