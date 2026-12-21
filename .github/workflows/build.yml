@@ -1,4 +1,4 @@
-name: Test e build
+name: Test and build
 on:
   push:
     branches: ["**"]
@@ -12,12 +12,12 @@ jobs:
   build:
     strategy:
       matrix:
-        # Ubuntu 22.04: l'eseguibile funziona anche su distribuzioni con una glibc non recentissima
+        # Ubuntu 22.04: the executable also runs on distributions with an older glibc
         os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Tkinter di sistema
+      - name: System Tkinter
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y python3-tk python3-venv xvfb
       - uses: actions/setup-python@v5

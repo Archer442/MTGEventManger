@@ -3,10 +3,10 @@
 
 
 a = Analysis(
-    ['MTGAEventApp.py'],
+    ['app.py'],
     pathex=[],
     binaries=[],
-    datas=[('icone', 'icone')],
+    datas=[('icons', 'icons')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -27,7 +27,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=False,  # gli eseguibili compressi con UPX fanno scattare più spesso gli antivirus
+    upx=False,  # executables compressed with UPX trigger antivirus programs more often
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,
@@ -36,5 +36,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['icone/icon.ico'],
+    icon=['icons/icon.ico'],
 )

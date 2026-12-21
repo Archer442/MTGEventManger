@@ -1,4 +1,4 @@
-"""Test su cartelle temporanee: non toccano mai i dati veri né il log di MTGA."""
+"""Tests on temporary folders: they never touch the real data or the MTGA log."""
 import json
 import os
 import re
@@ -8,205 +8,205 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
-RADICE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, RADICE)
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
 import i18n
-import percorsi
-from EventManager import EventManager
+import paths
+from event_manager import EventManager
 
 
-def corso(uid, vittorie, sconfitte, **extra):
+def course(uid, wins, losses, **extra):
     return json.dumps({"Courses": [{
         "CourseId": uid, "InternalEventName": "Constructed_Event_2026", "CurrentModule": "ClaimPrize",
-        "CurrentWins": vittorie, "CurrentLosses": sconfitte, **extra}]}) + "\n"
+        "CurrentWins": wins, "CurrentLosses": losses, **extra}]}) + "\n"
 
 
-def pagamento(uid, gemme=False):
-    voce = {"InventoryGems": -375} if gemme else {"InventoryGold": -2500}
-    return json.dumps({"Changes": [{"Source": "EventPayEntry", "SourceId": uid, **voce}]}) + "\n"
+def payment(uid, gems=False):
+    entry = {"InventoryGems": -375} if gems else {"InventoryGold": -2500}
+    return json.dumps({"Changes": [{"Source": "EventPayEntry", "SourceId": uid, **entry}]}) + "\n"
 
 
-def ora(giorno):
-    return f"[UnityCrossThreadLogger]{giorno} 10:00:00\n"
+def log_time(day):
+    return f"[UnityCrossThreadLogger]{day} 10:00:00\n"
 
 
-class ConCartelle(unittest.TestCase):
+class WithTempDirs(unittest.TestCase):
     def setUp(self):
-        cartella = tempfile.TemporaryDirectory()
-        self.addCleanup(cartella.cleanup)
-        dati, log = os.path.join(cartella.name, "dati"), os.path.join(cartella.name, "log")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        data, log = os.path.join(folder.name, "dati"), os.path.join(folder.name, "log")
         os.makedirs(log)
-        self.cartella = cartella.name
-        self.log, self.log_prec = os.path.join(log, "Player.log"), os.path.join(log, "Player-prev.log")
-        modifiche = mock.patch.multiple(
-            EventManager, CARTELLA_DATI=dati, FILE_IMPORTATI=os.path.join(dati, "log_importati.txt"),
-            FILE_METODI=os.path.join(dati, "metodi_ingresso.json"), PERCORSO_LOG_MTGA=self.log,
-            PERCORSO_LOG_PRECEDENTE=self.log_prec)
-        modifiche.start()
-        self.addCleanup(modifiche.stop)
+        self.folder = folder.name
+        self.log, self.previous_log = os.path.join(log, "Player.log"), os.path.join(log, "Player-prev.log")
+        patches = mock.patch.multiple(
+            EventManager, DATA_DIR=data, IMPORTED_FILE=os.path.join(data, "log_importati.txt"),
+            METHODS_FILE=os.path.join(data, "metodi_ingresso.json"), MTGA_LOG_PATH=self.log,
+            PREVIOUS_LOG_PATH=self.previous_log)
+        patches.start()
+        self.addCleanup(patches.stop)
         self.m = EventManager()
-        self.m.carica_lifetime()
+        self.m.load_lifetime()
 
-    def scrivi(self, testo, percorso=None, modo="w"):
-        with open(percorso or self.log, modo, encoding="utf-8") as f:
-            f.write(testo)
+    def write(self, text, path=None, mode="w"):
+        with open(path or self.log, mode, encoding="utf-8") as f:
+            f.write(text)
 
-    def eventi(self):
-        return [(e["data"], e["vittorie"], e["sconfitte"], e["metodo"], e["incerto"], e["mazzo"])
-                for e in self.m.get_storico_eventi()]
+    def events(self):
+        return [(e["date"], e["wins"], e["losses"], e["method"], e["uncertain"], e["deck"])
+                for e in self.m.get_event_history()]
 
 
-class TestLog(ConCartelle):
-    def test_importa_una_volta_sola(self):
-        self.scrivi(ora("20/12/2026") + pagamento("a", gemme=True)
-                    + corso("a", 5, 3, CourseDeckSummary={"Name": "Mono; Red"}))
-        self.assertEqual(self.m.sincronizza_da_log_mtga()["importati"], 1)
-        self.assertEqual(self.m.sincronizza_da_log_mtga()["importati"], 0)
-        self.assertEqual(self.eventi(), [("20/12/2026", 5, 3, "gemme", False, "Mono, Red")])
+class TestLog(WithTempDirs):
+    def test_imports_only_once(self):
+        self.write(log_time("20/12/2026") + payment("a", gems=True)
+                    + course("a", 5, 3, CourseDeckSummary={"Name": "Mono; Red"}))
+        self.assertEqual(self.m.sync_from_mtga_log()["imported"], 1)
+        self.assertEqual(self.m.sync_from_mtga_log()["imported"], 0)
+        self.assertEqual(self.events(), [("20/12/2026", 5, 3, "gemme", False, "Mono, Red")])
 
-    def test_altri_eventi_e_run_in_corso_ignorati(self):
-        self.scrivi(ora("20/12/2026") + corso("a", 2, 1, CurrentModule="CreateMatch")
-                    + corso("b", 7, 0).replace("Constructed_Event", "Trad_Constructed_Event"))
-        self.assertEqual(self.m.sincronizza_da_log_mtga()["importati"], 0)
+    def test_other_events_and_running_runs_ignored(self):
+        self.write(log_time("20/12/2026") + course("a", 2, 1, CurrentModule="CreateMatch")
+                    + course("b", 7, 0).replace("Constructed_Event", "Trad_Constructed_Event"))
+        self.assertEqual(self.m.sync_from_mtga_log()["imported"], 0)
 
-    def test_run_conclusa_nella_sessione_precedente(self):
-        self.scrivi(ora("19/12/2026") + pagamento("a") + corso("a", 7, 1), self.log_prec)
-        self.scrivi(ora("20/12/2026") + corso("a", 7, 1))
-        self.m.sincronizza_da_log_mtga()
-        self.assertEqual(self.eventi(), [("19/12/2026", 7, 1, "oro", False, "")])
+    def test_run_finished_in_previous_session(self):
+        self.write(log_time("19/12/2026") + payment("a") + course("a", 7, 1), self.previous_log)
+        self.write(log_time("20/12/2026") + course("a", 7, 1))
+        self.m.sync_from_mtga_log()
+        self.assertEqual(self.events(), [("19/12/2026", 7, 1, "oro", False, "")])
 
-    def test_data_dentro_json_ignorata(self):
-        self.scrivi(ora("20/12/2026") + '{"EndTime":"2027-01-15T10:00:00Z"}\n' + corso("a", 3, 3))
-        self.m.sincronizza_da_log_mtga()
-        self.assertEqual(self.eventi()[0][0], "20/12/2026")
+    def test_date_inside_json_ignored(self):
+        self.write(log_time("20/12/2026") + '{"EndTime":"2027-01-15T10:00:00Z"}\n' + course("a", 3, 3))
+        self.m.sync_from_mtga_log()
+        self.assertEqual(self.events()[0][0], "20/12/2026")
 
-    def test_data_americana(self):
-        self.scrivi(ora("12/20/2026") + ora("12/05/2026") + corso("a", 3, 3))
-        self.m.sincronizza_da_log_mtga()
-        self.assertEqual(self.eventi()[0][0], "05/12/2026")
+    def test_american_date(self):
+        self.write(log_time("12/20/2026") + log_time("12/05/2026") + course("a", 3, 3))
+        self.m.sync_from_mtga_log()
+        self.assertEqual(self.events()[0][0], "05/12/2026")
 
-    def test_valuta_sconosciuta_segnalata(self):
-        self.scrivi(ora("20/12/2026") + corso("a", 3, 3))
-        self.assertTrue(self.m.sincronizza_da_log_mtga()["dettagli"][0]["incerto"])
-        ev = self.m.get_storico_eventi()[0]
-        self.assertEqual((ev["metodo"], ev["incerto"]), ("oro", True))
-        self.m.modifica_evento(ev["file"], ev["indice"], 3, 3, "gemme")
-        self.assertFalse(self.m.get_storico_eventi()[0]["incerto"])
+    def test_unknown_currency_flagged(self):
+        self.write(log_time("20/12/2026") + course("a", 3, 3))
+        self.assertTrue(self.m.sync_from_mtga_log()["details"][0]["uncertain"])
+        ev = self.m.get_event_history()[0]
+        self.assertEqual((ev["method"], ev["uncertain"]), ("oro", True))
+        self.m.update_event(ev["file"], ev["index"], 3, 3, "gemme")
+        self.assertFalse(self.m.get_event_history()[0]["uncertain"])
 
-    def test_solo_la_parte_nuova(self):
-        self.scrivi(ora("20/12/2026"))
-        self.m.sincronizza_da_log_mtga(solo_nuove_modifiche=True)
-        self.scrivi(corso("a", 3, 3), modo="a")
-        with mock.patch.object(self.m, "_leggi_da", wraps=self.m._leggi_da) as leggi:
-            self.assertEqual(self.m.sincronizza_da_log_mtga(solo_nuove_modifiche=True)["importati"], 1)
-        self.assertGreater(leggi.call_args.args[1], 0)
+    def test_reads_only_new_part(self):
+        self.write(log_time("20/12/2026"))
+        self.m.sync_from_mtga_log(only_new=True)
+        self.write(course("a", 3, 3), mode="a")
+        with mock.patch.object(self.m, "_read_from", wraps=self.m._read_from) as reader:
+            self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["imported"], 1)
+        self.assertGreater(reader.call_args.args[1], 0)
 
-    def test_riprova_dopo_un_salvataggio_fallito(self):
-        self.scrivi(ora("20/12/2026"))
-        self.m.sincronizza_da_log_mtga(solo_nuove_modifiche=True)
-        self.scrivi(corso("a", 3, 3), modo="a")
-        with mock.patch("percorsi.scrivi_file", side_effect=PermissionError("bloccato")):
+    def test_retries_after_failed_save(self):
+        self.write(log_time("20/12/2026"))
+        self.m.sync_from_mtga_log(only_new=True)
+        self.write(course("a", 3, 3), mode="a")
+        with mock.patch("paths.write_file", side_effect=PermissionError("locked")):
             with self.assertRaises(PermissionError):
-                self.m.sincronizza_da_log_mtga(solo_nuove_modifiche=True)
-        self.assertEqual(self.m.sincronizza_da_log_mtga(solo_nuove_modifiche=True)["importati"], 1)
+                self.m.sync_from_mtga_log(only_new=True)
+        self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["imported"], 1)
 
-    def test_id_non_salvato_non_crea_doppioni(self):
-        self.scrivi(ora("20/12/2026") + corso("a", 3, 3))
-        with mock.patch.object(self.m, "_salva_id_importato", side_effect=PermissionError("bloccato")):
+    def test_unsaved_id_creates_no_duplicates(self):
+        self.write(log_time("20/12/2026") + course("a", 3, 3))
+        with mock.patch.object(self.m, "_save_imported_id", side_effect=PermissionError("locked")):
             for _ in range(3):
                 with self.assertRaises(PermissionError):
-                    self.m.sincronizza_da_log_mtga(solo_nuove_modifiche=True)
-        self.m.sincronizza_da_log_mtga(solo_nuove_modifiche=True)
-        self.assertEqual(len(self.eventi()), 1)
+                    self.m.sync_from_mtga_log(only_new=True)
+        self.m.sync_from_mtga_log(only_new=True)
+        self.assertEqual(len(self.events()), 1)
 
-    def test_log_di_esempio(self):
-        self.m.sincronizza_da_log_mtga(os.path.join(RADICE, "tests", "esempio_log", "Player.log"))
-        self.assertEqual([e[1:4] for e in self.eventi()], [(2, 3, "oro"), (7, 1, "gemme"), (5, 3, "oro")])
-        self.assertEqual([e[4] for e in self.eventi()], [True, False, False])
+    def test_sample_log(self):
+        self.m.sync_from_mtga_log(os.path.join(ROOT, "tests", "sample_log", "Player.log"))
+        self.assertEqual([e[1:4] for e in self.events()], [(2, 3, "oro"), (7, 1, "gemme"), (5, 3, "oro")])
+        self.assertEqual([e[4] for e in self.events()], [True, False, False])
 
 
-class TestDati(ConCartelle):
-    def test_scrittura_interrotta_non_perde_il_mese(self):
+class TestStorage(WithTempDirs):
+    def test_interrupted_write_keeps_the_month(self):
         for _ in range(5):
-            self.m.aggiungi_evento(3, 3, "oro", "10/12/2026")
-        ev = self.m.get_storico_eventi()[0]
-        with mock.patch("percorsi.os.fsync", side_effect=OSError("disco pieno")):
+            self.m.add_event(3, 3, "oro", "10/12/2026")
+        ev = self.m.get_event_history()[0]
+        with mock.patch("paths.os.fsync", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
-                self.m.elimina_evento(ev["file"], ev["indice"])
-        self.assertEqual(len(self.eventi()), 5)
+                self.m.delete_event(ev["file"], ev["index"])
+        self.assertEqual(len(self.events()), 5)
 
-    def test_cambio_data_sposta_di_mese(self):
-        self.m.aggiungi_evento(3, 3, "oro", "10/12/2026", "Rosso")
-        ev = self.m.get_storico_eventi()[0]
-        nuova = self.m.modifica_evento(ev["file"], ev["indice"], 4, 3, "oro", data="30/11/2026")
-        self.assertTrue(nuova["file"].endswith("eventi_2026_11.txt"))
-        self.assertEqual(self.eventi(), [("30/11/2026", 4, 3, "oro", False, "Rosso")])
+    def test_date_change_moves_month(self):
+        self.m.add_event(3, 3, "oro", "10/12/2026", "Red")
+        ev = self.m.get_event_history()[0]
+        updated = self.m.update_event(ev["file"], ev["index"], 4, 3, "oro", date="30/11/2026")
+        self.assertTrue(updated["file"].endswith("eventi_2026_11.txt"))
+        self.assertEqual(self.events(), [("30/11/2026", 4, 3, "oro", False, "Red")])
 
-    def test_storico_ordinato_per_data(self):
-        for giorno in ("10/12/2026", "12/12/2026", "11/12/2026"):
-            self.m.aggiungi_evento(3, 3, "oro", giorno)
-        self.assertEqual([e[0][:2] for e in self.eventi()], ["12", "11", "10"])
+    def test_history_sorted_by_date(self):
+        for day in ("10/12/2026", "12/12/2026", "11/12/2026"):
+            self.m.add_event(3, 3, "oro", day)
+        self.assertEqual([e[0][:2] for e in self.events()], ["12", "11", "10"])
 
-    def test_file_senza_a_capo_finale(self):
-        percorso = self.m.nomefile_mese("10/12/2026")
-        self.scrivi("10/12/2026;3;3;oro", percorso)
-        self.m.aggiungi_evento(7, 0, "gemme", "11/12/2026")
-        self.assertEqual(len(self.eventi()), 2)
+    def test_file_without_trailing_newline(self):
+        path = self.m.month_file("10/12/2026")
+        self.write("10/12/2026;3;3;oro", path)
+        self.m.add_event(7, 0, "gemme", "11/12/2026")
+        self.assertEqual(len(self.events()), 2)
 
-    def test_nuovi_premi_non_cambiano_lo_storico(self):
-        nuovi = dict(EventManager.ricompense)
-        nuovi[7] = (1000, 5, 0)
-        tabelle = EventManager.tabelle_premi + [(datetime(2027, 1, 1), nuovi)]
-        with mock.patch.multiple(EventManager, tabelle_premi=tabelle, ricompense=nuovi):
-            self.assertEqual(self.m.get_ricompensa_evento(7, "31/12/2026")[0], 500)
-            self.assertEqual(self.m.get_ricompensa_evento(7, "01/01/2027")[0], 1000)
-            self.assertEqual(self.m.get_ricompensa_evento(7)[0], 1000)
+    def test_new_rewards_keep_history(self):
+        new_rewards = dict(EventManager.rewards)
+        new_rewards[7] = (1000, 5, 0)
+        tables = EventManager.reward_tables + [(datetime(2027, 1, 1), new_rewards)]
+        with mock.patch.multiple(EventManager, reward_tables=tables, rewards=new_rewards):
+            self.assertEqual(self.m.get_event_reward(7, "31/12/2026")[0], 500)
+            self.assertEqual(self.m.get_event_reward(7, "01/01/2027")[0], 1000)
+            self.assertEqual(self.m.get_event_reward(7)[0], 1000)
 
-    def test_confronto_mazzi_conta_le_gemme(self):
+    def test_deck_comparison_counts_gems(self):
         for _ in range(10):
-            self.m.aggiungi_evento(3, 3, "oro", "10/12/2026", "Oro")
-            self.m.aggiungi_evento(3, 3, "gemme", "10/12/2026", "Gemme")
-        vs = {g["mazzo"]: g["vs_shop"] for g in self.m.riepilogo_mazzi(self.m.get_storico_eventi())}
-        self.assertEqual(vs, {"Oro": -7.0, "Gemme": 1.2})
-        self.m.imposta_filtro_mazzo("Oro")
-        self.assertEqual(self.m.analisi_convenienza()["differenza"], -7.0)
+            self.m.add_event(3, 3, "oro", "10/12/2026", "Gold")
+            self.m.add_event(3, 3, "gemme", "10/12/2026", "Gems")
+        vs = {g["deck"]: g["vs_shop"] for g in self.m.deck_summary(self.m.get_event_history())}
+        self.assertEqual(vs, {"Gold": -7.0, "Gems": 1.2})
+        self.m.set_deck_filter("Gold")
+        self.assertEqual(self.m.shop_comparison()["difference"], -7.0)
 
 
-class TestCalcoli(unittest.TestCase):
-    def test_probabilita_e_soglia(self):
+class TestMath(unittest.TestCase):
+    def test_probabilities_and_threshold(self):
         m = EventManager.__new__(EventManager)
         for p in range(101):
-            self.assertAlmostEqual(m._distribuzione_esiti(p / 100)[1][-1], 1)
-        self.assertEqual(m.soglia_convenienza(), 54)
-        self.assertEqual(m.tabella_winrate()[2], 71)
+            self.assertAlmostEqual(m._outcome_distribution(p / 100)[1][-1], 1)
+        self.assertEqual(m.breakeven_winrate(), 54)
+        self.assertEqual(m.winrate_table()[2], 71)
 
-    def test_simulatore_segnala_il_limite(self):
+    def test_simulator_reports_limit(self):
         m = EventManager.__new__(EventManager)
-        self.assertEqual(m.simula_eventi(50, oro_iniziale=10000, cicli_media=20)["cicli_interrotti"], 0)
-        self.assertEqual(m.simula_eventi(100, oro_iniziale=2500, cicli_media=3)["cicli_interrotti"], 3)
-        self.assertEqual(m.simula_eventi(100, num_eventi=10, cicli_media=3)["cicli_interrotti"], 0)
+        self.assertEqual(m.simulate_events(50, starting_gold=10000, average_cycles=20)["interrupted_cycles"], 0)
+        self.assertEqual(m.simulate_events(100, starting_gold=2500, average_cycles=3)["interrupted_cycles"], 3)
+        self.assertEqual(m.simulate_events(100, num_events=10, average_cycles=3)["interrupted_cycles"], 0)
 
 
-class TestTestiEPercorsi(ConCartelle):
-    def test_traduzioni_allineate(self):
-        def segnaposto(testo):
-            return set(re.findall(r"{(\w+)}", testo))
-        en, it = i18n.TESTI["en"], i18n.TESTI["it"]
+class TestTextsAndPaths(WithTempDirs):
+    def test_translations_aligned(self):
+        def placeholders(text):
+            return set(re.findall(r"{(\w+)}", text))
+        en, it = i18n.TEXTS["en"], i18n.TEXTS["it"]
         self.assertEqual(set(en), set(it))
-        for chiave in en:
-            self.assertEqual(segnaposto(en[chiave]), segnaposto(it[chiave]), chiave)
+        for key in en:
+            self.assertEqual(placeholders(en[key]), placeholders(it[key]), key)
 
-    def test_trova_log_in_altra_libreria_steam(self):
-        disco = os.path.join(self.cartella, "disco")
-        steam = os.path.join(self.cartella, ".local", "share", "Steam", "steamapps")
-        log = os.path.join(disco, "steamapps", "compatdata", "2141910", "pfx", "drive_c", "users", "steamuser",
-                           percorsi._LOG_IN_PROFILO)
+    def test_finds_log_in_other_steam_library(self):
+        disk = os.path.join(self.folder, "disk")
+        steam = os.path.join(self.folder, ".local", "share", "Steam", "steamapps")
+        log = os.path.join(disk, "steamapps", "compatdata", "2141910", "pfx", "drive_c", "users", "steamuser",
+                           paths._LOG_IN_PROFILE)
         os.makedirs(steam)
         os.makedirs(log)
-        self.scrivi(f'"libraryfolders" {{ "1" {{ "path"\t\t"{disco}" }} }}', os.path.join(steam, "libraryfolders.vdf"))
-        self.scrivi("", os.path.join(log, "Player.log"))
-        self.assertEqual(percorsi.trova_cartella_log(self.cartella), log)
+        self.write(f'"libraryfolders" {{ "1" {{ "path"\t\t"{disk}" }} }}', os.path.join(steam, "libraryfolders.vdf"))
+        self.write("", os.path.join(log, "Player.log"))
+        self.assertEqual(paths.find_log_dir(self.folder), log)
 
 
 if __name__ == "__main__":
