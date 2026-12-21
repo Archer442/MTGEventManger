@@ -1,7 +1,8 @@
 import json
 import os
 
-CARTELLA_DATI = os.path.join(os.path.expanduser("~"), "Documents", "MTGA_Event_Manager", "dati")
+from percorsi import CARTELLA_DATI, scrivi_file
+
 FILE_CONFIG = os.path.join(CARTELLA_DATI, "config.json")
 
 LINGUE = [
@@ -118,7 +119,7 @@ TESTI = {
         "filtro_senza_mazzo": "(no deck recorded)",
         "shop_costo_busta": "~{oro} gold per pack (shop: {shop})",
         "mazzi_titolo": "Stats by deck",
-        "mazzi_nota": "Runs in the selected period. \"Vs Shop\" = packs won minus what the gold spent with that deck would buy in the shop (Golden Packs count as a pack); \"Gems\" = gems won minus gems spent on entries.",
+        "mazzi_nota": "Runs in the selected period. \"Vs Shop\" = packs won plus net gems (200 = 1 pack), minus what the gold spent with that deck would buy in the shop (Golden Packs count as a pack); \"Gems\" = gems won minus gems spent on entries.",
         "mazzi_partite": "Matches",
         "mazzi_wr": "Win rate",
         "mazzi_vs_shop": "Vs Shop",
@@ -220,6 +221,15 @@ TESTI = {
         "sim_err_ev_tit": "Events out of range",
         "sim_err_ev_msg": "Enter a number of events between 1 and 5,000.",
         "sim_err_run_tit": "Simulation failed",
+        "shop_gemme_contate": "gems counted too (200 = 1 pack)",
+        "avviso_errore_log": "Log import failed, retrying: {errore}",
+        "avviso_incerti": "Imported {n} run(s); entry currency not found for {i}: check the ones marked with ?",
+        "salva_err_tit": "Could not save",
+        "dlg_data": "Date (dd/mm/yyyy)",
+        "dlg_data_tit": "Invalid date",
+        "dlg_data_msg": "Enter a date as dd/mm/yyyy, not in the future.",
+        "sim_limite": "At this win rate gems keep paying for new runs: stopped at {n} runs, so the packs depend on that limit.",
+        "gia_aperta": "The app is already running.",
     },
     "it": {
         "titolo_app": "MTGA Standard Event BO1 — Economy Manager",
@@ -316,7 +326,7 @@ TESTI = {
         "filtro_senza_mazzo": "(mazzo non registrato)",
         "shop_costo_busta": "~{oro} oro a busta (shop: {shop})",
         "mazzi_titolo": "Statistiche per mazzo",
-        "mazzi_nota": "Run del periodo selezionato. \"Vs Shop\" = buste vinte meno quelle che l'oro speso con quel mazzo avrebbe comprato nello shop (le Golden Pack contano come una busta); \"Gemme\" = gemme vinte meno quelle spese per gli ingressi.",
+        "mazzi_nota": "Run del periodo selezionato. \"Vs Shop\" = buste vinte più gemme nette (200 = 1 busta), meno quelle che l'oro speso con quel mazzo avrebbe comprato nello shop (le Golden Pack contano come una busta); \"Gemme\" = gemme vinte meno quelle spese per gli ingressi.",
         "mazzi_partite": "Partite",
         "mazzi_wr": "Win rate",
         "mazzi_vs_shop": "Vs Shop",
@@ -418,6 +428,15 @@ TESTI = {
         "sim_err_ev_tit": "Eventi fuori intervallo",
         "sim_err_ev_msg": "Inserisci un numero di eventi compreso tra 1 e 5.000.",
         "sim_err_run_tit": "Simulazione non riuscita",
+        "shop_gemme_contate": "gemme comprese (200 = 1 busta)",
+        "avviso_errore_log": "Importazione non riuscita, riprovo: {errore}",
+        "avviso_incerti": "Importate {n} run; valuta d'ingresso non trovata per {i}: controlla quelle con il ?",
+        "salva_err_tit": "Salvataggio non riuscito",
+        "dlg_data": "Data (gg/mm/aaaa)",
+        "dlg_data_tit": "Data non valida",
+        "dlg_data_msg": "Inserisci una data nel formato gg/mm/aaaa, non futura.",
+        "sim_limite": "Con questo win rate le gemme pagano sempre nuove run: fermato a {n} run, le buste dipendono da quel limite.",
+        "gia_aperta": "L'app è già aperta.",
     },
 }
 
@@ -437,8 +456,7 @@ def carica_lingua():
 def salva_lingua(codice):
     try:
         os.makedirs(CARTELLA_DATI, exist_ok=True)
-        with open(FILE_CONFIG, "w", encoding="utf-8") as f:
-            json.dump({"lang": codice}, f)
+        scrivi_file(FILE_CONFIG, json.dumps({"lang": codice}))
     except Exception:
         pass
 

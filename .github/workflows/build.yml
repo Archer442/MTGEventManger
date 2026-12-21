@@ -1,0 +1,66 @@
+name: Test e build
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        # Ubuntu 22.04: l'eseguibile funziona anche su distribuzioni con una glibc non recentissima
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tkinter di sistema
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y python3-tk python3-venv xvfb
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.13"
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -v
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: python -m unittest discover -s tests -v
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          /usr/bin/python3 -m venv --system-site-packages venv
+          venv/bin/pip install pyinstaller
+          venv/bin/pyinstaller MTGAEventManager.spec
+          mv "dist/MTGA Event Manager" dist/MTGA-Event-Manager
+          tar czf MTGA-Event-Manager-linux-x86_64.tar.gz -C dist MTGA-Event-Manager
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          pip install pyinstaller
+          pyinstaller MTGAEventManager.spec
+          Move-Item "dist/MTGA Event Manager.exe" "MTGA-Event-Manager-windows.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ runner.os }}
+          path: |
+            MTGA-Event-Manager-linux-x86_64.tar.gz
+            MTGA-Event-Manager-windows.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" MTGA-Event-Manager-* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

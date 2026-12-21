@@ -1,9 +1,11 @@
 import ctypes
 import os
+import subprocess
 import sys
 import threading
 import tkinter as tk
-import webbrowser
+from datetime import datetime
+from tkinter import messagebox
 
 import UIKit as ui
 import i18n
@@ -21,6 +23,40 @@ def _imposta_app_id_windows():
         pass
 
 
+def _apri_esterno(destinazione):
+    """Apre una cartella o un indirizzo web con il programma predefinito del sistema."""
+    if sys.platform == "win32":
+        os.startfile(destinazione)
+        return
+    # PyInstaller cambia LD_LIBRARY_PATH: i programmi di sistema vanno avviati con quello originale
+    ambiente = dict(os.environ)
+    originale = ambiente.pop("LD_LIBRARY_PATH_ORIG", None)
+    if getattr(sys, "frozen", False):
+        ambiente.pop("LD_LIBRARY_PATH", None)
+        if originale:
+            ambiente["LD_LIBRARY_PATH"] = originale
+    subprocess.Popen(["xdg-open", destinazione], env=ambiente, start_new_session=True)
+
+
+def _blocca_istanza():
+    """Una sola copia per cartella dati: due copie importerebbero ogni run due volte.
+    Restituisce il file bloccato (da tenere aperto) o None se l'app è già in esecuzione."""
+    os.makedirs(EventManager.CARTELLA_DATI, exist_ok=True)
+    f = open(os.path.join(EventManager.CARTELLA_DATI, "app.lock"), "a")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 # Impedisce che l'import dal log e la UI scrivano insieme sui file degli eventi
 _LOCK_DATI = threading.Lock()
 
@@ -30,7 +66,7 @@ class _LettoreLog(EventManager):
 
     def aggiungi_evento(self, *args, **kwargs):
         with _LOCK_DATI:
-            super().aggiungi_evento(*args, **kwargs)
+            return super().aggiungi_evento(*args, **kwargs)
 
     def _ricarica_vista_attiva(self):
         """I totali li ricarica la UI sul proprio manager."""
@@ -148,7 +184,7 @@ class SchedaShop(ui.Scheda):
         vinte, shop, golden = analisi["buste_vinte"], analisi["buste_shop"], analisi["golden_pack_shop"]
         parola_buste = t("buste")
         testi = (
-            f"{vinte} {parola_buste} ({'+' if diff > 0 else ''}{diff})",
+            f"{vinte} {parola_buste} ({MTGAEventApp._segno_dec(diff)})",
             f"{shop} {parola_buste}" + (f" + {golden} Golden Pack" if golden else ""),
         )
         # Le Golden Pack contano come una busta: la barra dello shop le include
@@ -157,7 +193,9 @@ class SchedaShop(ui.Scheda):
             self.itemconfigure(b["testo"], text=testo)
 
         parti = []
-        if analisi["oro_per_busta"]:
+        if analisi["per_mazzo"]:
+            parti.append(t("shop_gemme_contate"))
+        elif analisi["oro_per_busta"]:
             parti.append(t("shop_costo_busta", oro=MTGAEventApp._num(analisi["oro_per_busta"]),
                            shop=MTGAEventApp._num(EventManager.costo_busta_shop)))
         self.itemconfigure(self._nota, text="  ·  ".join(parti))
@@ -207,6 +245,7 @@ class MTGAEventApp:
         self._timer_log = None
         self._lettura_in_corso = False
         self._import_manuale_in_attesa = False
+        self._ultimo_errore_log = None
 
         self._costruisci_interfaccia()
         ui.colora_barra_titolo(self.root, Tema.SFONDO)
@@ -239,7 +278,7 @@ class MTGAEventApp:
             return
         nuova, url = self._aggiornamento
         btn = ui.Bottone(
-            self.testata, self.anim, t("agg_disponibile", v=nuova), lambda: webbrowser.open(url), stile="primario"
+            self.testata, self.anim, t("agg_disponibile", v=nuova), lambda: self._apri(url), stile="primario"
         )
         btn.pack(side=tk.RIGHT, padx=(0, px(10)))
         btn.appari()
@@ -259,13 +298,15 @@ class MTGAEventApp:
 
     def _opzioni_viste(self):
         opzioni = []
-        for chiave, _etichetta_orig in self.manager.lista_mesi_registrati():
+        for chiave in self.manager.lista_mesi_registrati():
             anno, mese = chiave.split("_")
             opzioni.append((chiave, f"{i18n.nome_mese(mese)} {anno}"))
         opzioni.append(("lifetime", t("lifetime")))
         return opzioni
 
     def _cambia_lingua(self, nuova_lingua):
+        if nuova_lingua == i18n.lingua():
+            return
         i18n.imposta_lingua(nuova_lingua)
         for w in self.root.winfo_children():
             w.destroy()
@@ -444,8 +485,11 @@ class MTGAEventApp:
         self.aggiorna_ui(cascata=True)
 
     def _apri_cartella_dati(self):
+        self._apri(EventManager.CARTELLA_DATI)
+
+    def _apri(self, destinazione):
         try:
-            os.startfile(EventManager.CARTELLA_DATI)
+            _apri_esterno(destinazione)
         except OSError as errore:
             self._mostra_popup_custom(self.root, t("cartella_err_tit"), str(errore), tipo="errore")
 
@@ -491,6 +535,11 @@ class MTGAEventApp:
         return f"{cls._dec(x)}%"
 
     @classmethod
+    def _segno_dec(cls, x):
+        """Come _segno, con al massimo un decimale."""
+        return ("+" if x > 0 else ("−" if x < 0 else "")) + cls._dec(abs(x))
+
+    @classmethod
     def _segno(cls, n):
         return f"+{cls._num(n)}" if n > 0 else (f"−{cls._num(n)}" if n < 0 else "0")
 
@@ -501,9 +550,10 @@ class MTGAEventApp:
             return t("bil_pari")
         return t("bil_" + b["classe"])
 
-    def _riga_tabella(self, prima_cella, vittorie, sconfitte, metodo, mazzo=None):
+    def _riga_tabella(self, prima_cella, vittorie, sconfitte, metodo, mazzo=None, data=None, incerto=False):
         """Riga dello storico: il colore viene dal bilancio economico, non dal solo numero di vittorie."""
-        b = self.manager.bilancio_evento(vittorie, metodo)
+        b = self.manager.bilancio_evento(vittorie, metodo, data)
+        ingresso = t("oro_2500") if b["metodo"] == "oro" else t("gemme_375")
         colore = self.COLORI_CLASSE[b["classe"]]
 
         def premio(valore, colore_premio):
@@ -514,7 +564,7 @@ class MTGAEventApp:
             (prima_cella, Tema.TESTO),
             (f"{vittorie} – {sconfitte}  ★", Tema.TROFEO) if massimo else (f"{vittorie} – {sconfitte}", Tema.TESTO),
             (self._parola_bilancio(b), colore),
-            (t("oro_2500") if b["metodo"] == "oro" else t("gemme_375"), Tema.TESTO_2),
+            (ingresso + "  ?", Tema.ARANCIO) if incerto else (ingresso, Tema.TESTO_2),
             premio(b["gemme"], Tema.GEMMA),
             premio(b["buste"], Tema.BUSTA),
             premio(b["pip"], Tema.PIP),
@@ -577,7 +627,8 @@ class MTGAEventApp:
         self.tabella.imposta_righe(
             [
                 self._riga_tabella(
-                    ev["data"], ev["vittorie"], ev["sconfitte"], ev["metodo"], mazzo=ev["mazzo"]
+                    ev["data"], ev["vittorie"], ev["sconfitte"], ev["metodo"], mazzo=ev["mazzo"],
+                    data=ev["data"], incerto=ev["incerto"]
                 ) for ev in self.eventi
             ],
             cascata=cascata,
@@ -604,7 +655,18 @@ class MTGAEventApp:
         self._timer_log = self.root.after(5000, self._ciclo_auto_log)
 
     def _fine_auto_log(self, risultato):
+        errore = risultato["messaggio"] if risultato["stato"] == "errore" else None
+        if errore and errore != self._ultimo_errore_log:  # il controllo gira ogni 5 s: un avviso per errore basta
+            self.avviso.mostra(t("avviso_errore_log", errore=self._accorcia(errore, 80)), Tema.ROSSO)
+        self._ultimo_errore_log = errore
         if risultato["importati"] > 0:
+            self._avvisa_importati(risultato)
+
+    def _avvisa_importati(self, risultato):
+        incerti = sum(d["incerto"] for d in risultato["dettagli"])
+        if incerti:
+            self.avviso.mostra(t("avviso_incerti", n=risultato["importati"], i=incerti), Tema.ARANCIO)
+        else:
             self.avviso.mostra(t("avviso_importati", n=risultato["importati"]))
 
     def _importa_log_manuale(self):
@@ -631,7 +693,7 @@ class MTGAEventApp:
             self._mostra_popup_custom(
                 self.root, t("popup_log_err"), t("log_errore", errore=risultato["messaggio"]), tipo="errore")
         elif risultato["importati"] > 0:
-            self.avviso.mostra(t("avviso_importati", n=risultato["importati"]))
+            self._avvisa_importati(risultato)
         else:
             self.avviso.mostra(t("avviso_nessuna_run"), Tema.GEMMA)
 
@@ -645,7 +707,8 @@ class MTGAEventApp:
             self._lettura_in_corso = False
             if errore is not None:
                 risultato = {"stato": "errore", "importati": 0, "messaggio": str(errore)}
-            if risultato["importati"] > 0:
+            # Anche dopo un errore: qualche run può essere stata salvata prima che si verificasse
+            if risultato["importati"] > 0 or errore is not None:
                 with _LOCK_DATI:
                     self.manager._ricarica_vista_attiva()
                 self.aggiorna_ui(mantieni_selezione=True)
@@ -696,8 +759,12 @@ class MTGAEventApp:
             tipo="errore", chiedi_conferma=True, testo_conferma=t("btn_elimina")
         )
         if conferma:
-            with _LOCK_DATI:
-                self.manager.elimina_evento(evento["file"], evento["indice"])
+            try:
+                with _LOCK_DATI:
+                    self.manager.elimina_evento(evento["file"], evento["indice"])
+            except OSError as errore:
+                self._mostra_popup_custom(self.root, t("salva_err_tit"), str(errore), tipo="errore")
+                return
             self.aggiorna_ui()
             self.avviso.mostra(t("avviso_eliminato"), Tema.ROSSO)
 
@@ -815,6 +882,11 @@ class MTGAEventApp:
         )
         sel_metodo.pack(anchor="w")
 
+        etichetta(t("dlg_data"), 14)
+        oggi = datetime.now().strftime("%d/%m/%Y")
+        var_data = tk.StringVar(dialog, value=evento_da_modificare["data"] if is_modifica else oggi)
+        ui.Campo(corpo, self.anim, var_data, 130, Tema.SCHEDA, allinea="left", forte=False).pack(anchor="w")
+
         # Mazzo: per una nuova run si propone l'ultimo mazzo usato
         if is_modifica:
             mazzo_iniziale = evento_da_modificare.get("mazzo", "")
@@ -839,7 +911,7 @@ class MTGAEventApp:
                 lbl_bilancio.configure(text="")
                 lbl_classe.configure(text="")
                 return
-            b = self.manager.bilancio_evento(sel_v.valore, sel_metodo.valore)
+            b = self.manager.bilancio_evento(sel_v.valore, sel_metodo.valore, var_data.get().strip())
             parti = [f"{b['gemme']} {t('dlg_gemme')}"]
             if b["buste"]:
                 parti.append(self._parola_buste(b["buste"]))
@@ -858,6 +930,11 @@ class MTGAEventApp:
                 self._mostra_popup_custom(
                     dialog, t("dlg_incompleto_tit"), t("dlg_incompleto_msg"), tipo="avviso")
                 return
+            giorno = EventManager._data(var_data.get().strip())
+            if giorno is None or giorno.year < 2000 or giorno > datetime.now():
+                self._mostra_popup_custom(dialog, t("dlg_data_tit"), t("dlg_data_msg"), tipo="avviso")
+                return
+            data = giorno.strftime("%d/%m/%Y")
             if not is_modifica and metodo == "gemme" and self.saldo_gemme < self.manager.costo_gemme:
                 if not self._mostra_popup_custom(
                     dialog, t("dlg_saldo_tit"),
@@ -867,18 +944,20 @@ class MTGAEventApp:
                     return
 
             mazzo = var_mazzo.get()
-            with _LOCK_DATI:
-                if is_modifica:
-                    self.manager.modifica_evento(
-                        evento_da_modificare["file"], evento_da_modificare["indice"], v, s, metodo, mazzo=mazzo)
-                else:
-                    self.manager.aggiungi_evento(v, s, metodo, mazzo=mazzo)
+            try:
+                with _LOCK_DATI:
+                    if is_modifica:
+                        posizione = self.manager.modifica_evento(
+                            evento_da_modificare["file"], evento_da_modificare["indice"], v, s, metodo,
+                            mazzo=mazzo, data=data)
+                    else:
+                        posizione = self.manager.aggiungi_evento(v, s, metodo, data_custom=data, mazzo=mazzo)
+            except OSError as errore:
+                self._mostra_popup_custom(dialog, t("salva_err_tit"), str(errore), tipo="errore")
+                return
             self.aggiorna_ui()
-            if is_modifica:
-                indice = self._indice_evento(evento_da_modificare)
-            else:  # con il filtro per mazzo attivo la run nuova può non essere in tabella
-                indice = 0 if self.manager.passa_filtro(self.manager.pulisci_mazzo(mazzo)) else None
-            if indice is not None and self.eventi:
+            indice = self._indice_evento(posizione)  # None se la run non rientra nel mese o nel mazzo mostrato
+            if indice is not None:
                 self.tabella.evidenzia(indice)
             self.avviso.mostra(t("avviso_modificato") if is_modifica else t("avviso_salvato"))
             dialog.chiudi()
@@ -945,7 +1024,7 @@ class MTGAEventApp:
     def _spiega_evento(self, evento, parent=None):
         """Finestra con costo, ricompense e i due bilanci (valuta spendibile e con le buste) di una run."""
         parent = parent or self.root
-        b = self.manager.bilancio_evento(evento["vittorie"], evento["metodo"])
+        b = self.manager.bilancio_evento(evento["vittorie"], evento["metodo"], evento.get("data"))
         colore = self.COLORI_CLASSE[b["classe"]]
 
         def colore_segno(n):
@@ -1070,7 +1149,7 @@ class MTGAEventApp:
                 (f"{g['wr']:.1f}%", colore_wr),
                 (f"{g['wr_eventi']:.1f}%", Tema.VERDE if g["wr_eventi"] >= 50 else Tema.ROSSO),
                 (str(g["buste"]), Tema.BUSTA),
-                (f"{'+' if vs > 0 else ''}{vs}", Tema.VERDE if vs > 0 else (Tema.ORO if vs == 0 else Tema.ROSSO)),
+                (self._segno_dec(vs), Tema.VERDE if vs > 0 else (Tema.ORO if vs == 0 else Tema.ROSSO)),
                 (f"{'+' if g['gemme_nette'] > 0 else ''}{g['gemme_nette']}", Tema.GEMMA),
             ]})
         finestra.apri(tabella, dimensioni=(px(880), px(460)))
@@ -1155,7 +1234,7 @@ class MTGAEventApp:
     def _apri_dialog_simulazione(self):
         """Simulatore Monte Carlo con reinvestimento automatico delle gemme."""
         sim = ui.Finestra(self.root, self.anim, t("sim_titolo"), modale=False)
-        sim.minsize(px(800), px(560))
+        sim.minsize(px(880), px(560))
         corpo = tk.Frame(sim, bg=Tema.SFONDO, padx=px(20), pady=px(18))
         corpo.pack(fill=tk.BOTH, expand=True)
 
@@ -1354,6 +1433,10 @@ class MTGAEventApp:
             accoda(r_media, r_verdetto, px(12))
             basso, alto = res["range_buste"]
             riepilogo.itemconfigure(r_range, text=t("sim_range", a=self._num(basso), b=self._num(alto)))
+            riepilogo.itemconfigure(
+                r_domanda, **({"text": t("sim_limite", n=self._num(self.manager.limite_run_simulate)),
+                               "fill": Tema.ARANCIO} if res["cicli_interrotti"]
+                              else {"text": t("sim_domanda"), "fill": Tema.TESTO_2}))
             stato["wc"] = self.manager.stima_wildcard_ruota(round(res["media_buste"]))
             precedente, spazio = r_range, px(18)
             for (img, testo), n in zip(r_wc, stato["wc"]):
@@ -1393,7 +1476,7 @@ class MTGAEventApp:
         ui.Bottone(comandi, self.anim, t("btn_tab_wr"), apri_tabella).pack(side=tk.RIGHT, padx=(0, px(10)))
 
         sim.bind("<Return>", esegui)
-        sim.apri(campo_qta.entry, dimensioni=(px(880), px(650)))
+        sim.apri(campo_qta.entry, dimensioni=(px(940), px(650)))
         campo_qta.seleziona()
 
 
@@ -1401,6 +1484,11 @@ if __name__ == "__main__":
     sys.setswitchinterval(0.001)  # i thread di calcolo cedono subito il passo alle animazioni
     _imposta_app_id_windows()
     ui.abilita_dpi()
-    root = tk.Tk()
+    root = tk.Tk(className="MTGA Event Manager")
+    blocco = _blocca_istanza()
+    if blocco is None:
+        root.withdraw()
+        messagebox.showinfo(t("titolo_app"), t("gia_aperta"))
+        sys.exit()
     app = MTGAEventApp(root)
     root.mainloop()

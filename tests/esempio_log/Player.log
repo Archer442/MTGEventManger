@@ -1,0 +1,13 @@
+[UnityCrossThreadLogger]18/12/2026 21:04:10
+{"InventoryInfo":{"Changes":[{"Source":"EventPayEntry","SourceId":"esempio-1","InventoryGold":-2500}]}}
+[UnityCrossThreadLogger]18/12/2026 22:31:45
+<== EventGetCoursesV2(esempio)
+{"Courses":[{"CourseId":"esempio-1","InternalEventName":"Constructed_Event_2026","CurrentModule":"ClaimPrize","CurrentWins":5,"CurrentLosses":3,"CourseDeckSummary":{"Name":"Mono Red"}}]}
+[UnityCrossThreadLogger]19/12/2026 20:15:02
+{"InventoryInfo":{"Changes":[{"Source":"EventPayEntry","SourceId":"esempio-2","InventoryGems":-375}]}}
+[UnityCrossThreadLogger]19/12/2026 21:40:33
+<== EventGetCoursesV2(esempio)
+{"Courses":[{"CourseId":"esempio-2","InternalEventName":"Constructed_Event_2026","CurrentModule":"ClaimPrize","CurrentWins":7,"CurrentLosses":1,"CourseDeckSummary":{"Name":"Azorius Control"}}]}
+[UnityCrossThreadLogger]20/12/2026 18:02:11
+<== EventGetCoursesV2(esempio)
+{"Courses":[{"CourseId":"esempio-3","InternalEventName":"Constructed_Event_2026","CurrentModule":"ClaimPrize","CurrentWins":2,"CurrentLosses":3,"CourseDeckSummary":{"Name":"Mono Red"}}]}

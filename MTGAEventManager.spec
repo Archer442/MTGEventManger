@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Build: pyinstaller MTGAEventManager.spec  ->  dist/MTGA Event Manager.exe
+# Build: pyinstaller MTGAEventManager.spec  ->  dist/MTGA Event Manager(.exe)
 
 
 a = Analysis(
@@ -27,7 +27,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,  # gli eseguibili compressi con UPX fanno scattare più spesso gli antivirus
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,
