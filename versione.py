@@ -5,7 +5,7 @@ import urllib.request
 
 # Da aumentare a ogni release, con lo stesso numero del tag su GitHub (es. tag "v2.2.0")
 VERSIONE = "2.4.0"
-REPO_GITHUB = "Tdavide04/MTGEventManger"
+REPO_GITHUB = "Archer442/MTGEventManger"
 PAGINA_RELEASE = f"https://github.com/{REPO_GITHUB}/releases/latest"
 
 

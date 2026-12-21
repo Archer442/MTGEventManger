@@ -1,6 +1,6 @@
 # MTGA Standard Event BO1 — Economy Manager
 
-> Fork of [Archer442/MTGEventManger](https://github.com/Archer442/MTGEventManger) with data-safety fixes, tests and a Linux build.
+> **Work in progress.** The current stable release is **v2.2.0** (Windows only). The code here is ahead of it: the Linux build and the features marked "from v2.3.0" will come with the next release, together with support for more event types.
 
 A lightweight, standalone Windows and Linux desktop app to track your **MTG Arena Standard Event BO1** economy and see whether you are actually beating the Store — no overlays, no accounts, no background bloat.
 
@@ -9,7 +9,7 @@ A lightweight, standalone Windows and Linux desktop app to track your **MTG Aren
 ## Download
 
 ### Linux
-Download `MTGA-Event-Manager-linux-x86_64.tar.gz` from the [Releases page](https://github.com/Tdavide04/MTGEventManger/releases/latest), then:
+Available from the next release; until then you can [run it from source](#run-from-source). Download `MTGA-Event-Manager-linux-x86_64.tar.gz` from the [Releases page](https://github.com/Archer442/MTGEventManger/releases/latest), then:
 
 ```bash
 tar xzf MTGA-Event-Manager-linux-x86_64.tar.gz
@@ -23,7 +23,7 @@ MTGA_LOG_DIR="/path/to/MTGA" ./MTGA-Event-Manager
 ```
 
 ### Windows
-1. Get the latest `MTGA-Event-Manager-windows.exe` from the [Releases page](https://github.com/Tdavide04/MTGEventManger/releases/latest) and run it — no installation needed.
+1. Get the latest `.exe` from the [Releases page](https://github.com/Archer442/MTGEventManger/releases/latest) and run it — no installation needed.
 2. **Windows may show "Windows protected your PC" the first time.** This happens because the `.exe` is not digitally signed (a certificate costs money every year, which doesn't make sense for a free fan project). Click **More info → Run anyway**. The full source code is in this repository if you prefer to run it with Python.
 3. Enable **Detailed Logs** in MTG Arena (see below), so runs can be imported automatically.
 
@@ -78,7 +78,7 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 Everything is stored locally in `Documents\MTGA_Event_Manager\dati` (Linux: `~/.local/share/MTGA_Event_Manager/dati`): one text file per month (`eventi_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional and `?` after the currency meaning it was guessed) plus the list of imported runs. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
 
 ## Reporting a bug
-Open an [issue](https://github.com/Tdavide04/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.
+Open an [issue](https://github.com/Archer442/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.
 
 ## Run from source
 Requires Python 3.10+ with Tkinter (included in the Windows installer; on Debian/Ubuntu: `sudo apt install python3-tk`). No extra packages are needed.
@@ -110,6 +110,8 @@ Users on an older version will see the **Update available** button the next time
 I play a lot of Standard Event BO1 and wanted a clear answer to one question: is my gold actually worth more in events than in the shop? I couldn't find a tool that answered it, so I made this one for myself and decided to share it.
 
 I came up with the features, decided how runs should be valued and tested every version on my own runs and logs. Much of the code was written with an AI coding assistant (Claude). If something looks wrong, please open an issue.
+
+Thanks to [@Tdavide04](https://github.com/Tdavide04) for the Linux version, the automated tests and builds, and the data-safety and log import fixes.
 
 ## License
 The code is released under the [MIT License](LICENSE). It does not cover Magic: The Gathering names and images, which belong to Wizards of the Coast (see below).
