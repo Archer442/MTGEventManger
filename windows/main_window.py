@@ -314,12 +314,12 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             self.gem_balance = m.overall_gem_balance()
         self.resources["gold"].set_value(m.total_gold_spent)
         self.resources["gems"].set_value(self.gem_balance)
-        self.resources["entries"].set_value(m.affordable_gem_entries(self.gem_balance))
+        self.resources["entries"].set_value(m.economy.affordable_gem_entries(self.gem_balance))
         self.resources["packs"].set_value(m.total_packs)
         self.resources["pip"].set_value(m.total_pip)
 
         wr, event_wr = m.match_winrate(), m.event_winrate()
-        threshold = m.breakeven_winrate()
+        threshold = m.simulator.breakeven_winrate()
         if m.total_events == 0:
             wr_color = event_color = Theme.TEXT
         else:

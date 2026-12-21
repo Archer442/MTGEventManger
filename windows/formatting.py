@@ -7,7 +7,7 @@ from ui import Theme
 class FormattingMixin:
     """Part of the main window: how values are written and colored."""
 
-    # Color of each economic outcome (see EventManager.event_balance)
+    # Color of each economic outcome (see Economy.event_balance)
     OUTCOME_COLORS = {
         "loss": Theme.RED,
         "partial": Theme.ORANGE,
@@ -67,7 +67,7 @@ class FormattingMixin:
 
     def _table_row(self, first_cell, wins, losses, method, deck=None, date=None, uncertain=False):
         """History row: the color comes from the economic balance, not from the number of wins alone."""
-        b = self.manager.event_balance(wins, method, date)
+        b = self.manager.economy.event_balance(wins, method, date)
         entry = t("gold_2500") if b["method"] == "oro" else t("gems_375")
         color = self.OUTCOME_COLORS[b["outcome"]]
 

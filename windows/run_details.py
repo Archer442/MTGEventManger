@@ -22,14 +22,14 @@ class RunDetailsMixin:
                 sentences.append(t("ex_gems_short", m=self._num(-b["liquid_eq"])))
         else:
             sentences.append(t("ex_gold_received", o=self._num(b["gold_cost"]), c=self._num(cost), g=self._num(g)))
-            sentences.append(t("ex_gold_enough" if g >= self.manager.gem_cost else "ex_gold_not_enough",
-                           c=self._num(self.manager.gem_cost)))
+            sentences.append(t("ex_gold_enough" if g >= self.manager.event_type.gem_cost else "ex_gold_not_enough",
+                           c=self._num(self.manager.event_type.gem_cost)))
             if b["liquid_eq"] >= 0:
                 sentences.append(t("ex_gold_even", g=self._num(g), o=self._num(b["gold_cost"])))
             else:
                 missing = -b["liquid_eq"]
                 sentences.append(t("ex_gold_short", p=recovered, m=self._num(missing), g=self._num(g), c=self._num(cost),
-                               mh=self._num(missing * self.manager.gold_cost // cost)))
+                               mh=self._num(missing * self.manager.event_type.gold_cost // cost)))
 
         net = b["net_eq"]
         if packs:
@@ -47,7 +47,7 @@ class RunDetailsMixin:
     def _explain_event(self, event, parent=None):
         """Window with the cost, the rewards and the two balances (spendable currency and with packs) of a run."""
         parent = parent or self.root
-        b = self.manager.event_balance(event["wins"], event["method"], event.get("date"))
+        b = self.manager.economy.event_balance(event["wins"], event["method"], event.get("date"))
         color = self.OUTCOME_COLORS[b["outcome"]]
 
         def sign_color(n):

@@ -195,9 +195,9 @@ class LogImportMixin:
                 if isinstance(delta, dict):
                     gold_d = delta.get("GoldDelta", delta.get("goldDelta"))
                     gems_d = delta.get("GemsDelta", delta.get("gemsDelta"))
-                    if gold_d == -self.gold_cost:
+                    if gold_d == -self.event_type.gold_cost:
                         methods["_ultimo_metodo"] = "oro"
-                    elif gems_d == -self.gem_cost:
+                    elif gems_d == -self.event_type.gem_cost:
                         methods["_ultimo_metodo"] = "gemme"
 
         if isinstance(node, (dict, list)):
@@ -211,7 +211,6 @@ class LogImportMixin:
             course_id = str(node.get("CourseId") or node.get("courseId") or "")
 
             if course_id and self.event_type.matches(ev_name):
-                module = str(node.get("CurrentModule") or node.get("currentModule") or "")
                 wins = node.get("CurrentWins", node.get("currentWins"))
                 losses = node.get("CurrentLosses", node.get("currentLosses"))
                 if wins is None and isinstance(node.get("WinLossRecord"), dict):
@@ -234,10 +233,8 @@ class LogImportMixin:
                     wins, losses = wins or 0, losses or 0
 
                 if isinstance(wins, int) and isinstance(losses, int):
-                    run_finished = module in {"ClaimPrize", "Complete", "EventComplete"} or wins == 7 or losses == 3
-                    valid_score = (wins == 7 and 0 <= losses <= 2) or (losses == 3 and 0 <= wins <= 6)
                     # A finished run shows up again in later logs: the date of the first time counts
-                    if run_finished and valid_score and course_id not in finished_runs:
+                    if self.event_type.is_final_score(wins, losses) and course_id not in finished_runs:
                         finished_runs[course_id] = {
                             "uid": course_id,
                             "date": block_date,

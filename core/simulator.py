@@ -4,26 +4,30 @@ from bisect import bisect_right
 from math import ceil, comb
 
 
-class SimulatorMixin:
-    """Part of EventManager: simulated runs and break-even win rate."""
+class Simulator:
+    """Simulated runs and break-even win rate of an event, given its Economy."""
 
     max_simulated_runs = 10000  # with a high win rate gems pay for every run and the gold would never run out
 
-    @staticmethod
-    def _outcome_distribution(p):
+    def __init__(self, economy):
+        self.economy = economy
+        self.event_type = economy.event_type
+
+    def _outcome_distribution(self, p):
         """
-        Exact probabilities of every final result (wins, losses) of a BO1 run
-        (it ends at 7 wins or 3 losses). This way each run costs a single random number.
-"""
+        Exact probabilities of every final result (wins, losses) of a run, which ends at
+        max_wins or max_losses. This way each run costs a single random number.
+        """
         q = 1.0 - p
+        max_wins, max_losses = self.event_type.max_wins, self.event_type.max_losses
         outcomes, cumulative, total = [], [], 0.0
-        for v in range(7):          # run ended by 3 losses: the last match is a loss
-            outcomes.append((v, 3))
-            total += comb(v + 2, v) * p ** v * q ** 3
+        for v in range(max_wins):    # run ended by the losses: the last match is a loss
+            outcomes.append((v, max_losses))
+            total += comb(v + max_losses - 1, v) * p ** v * q ** max_losses
             cumulative.append(total)
-        for s in range(3):          # run ended by 7 wins: the last match is a win
-            outcomes.append((7, s))
-            total += comb(6 + s, s) * p ** 7 * q ** s
+        for s in range(max_losses):  # run ended by the wins: the last match is a win
+            outcomes.append((max_wins, s))
+            total += comb(max_wins - 1 + s, s) * p ** max_wins * q ** s
             cumulative.append(total)
         cumulative[-1] = max(cumulative[-1], 1.0)
         return outcomes, cumulative
@@ -32,8 +36,9 @@ class SimulatorMixin:
         """Run a single simulation cycle, reinvesting the gems won."""
         outcomes, cumulative = distribution
         rand = random.random
-        rewards = self.rewards
-        gem_cost, gold_cost = self.gem_cost, self.gold_cost
+        rewards = self.event_type.rewards
+        gem_cost, gold_cost = self.event_type.gem_cost, self.event_type.gold_cost
+        wins_to_count = self.event_type.wins_to_count
 
         sim_history = [] if keep_history else None
         gold_left = starting_gold if starting_gold is not None else 0
@@ -57,7 +62,7 @@ class SimulatorMixin:
                 used_method = "oro"
                 gold_entries += 1
 
-            v, s = outcomes[bisect_right(cumulative, rand())] if cumulative[-1] > 0 else (0, 3)
+            v, s = outcomes[bisect_right(cumulative, rand())]
             gems_won, packs_won, pip_won = rewards[v]
 
             gem_balance += gems_won
@@ -65,7 +70,7 @@ class SimulatorMixin:
             total_pip += pip_won
             match_wins += v
             match_losses += s
-            if v >= 4:
+            if v >= wins_to_count:
                 events_won += 1
 
             if keep_history:
@@ -79,7 +84,7 @@ class SimulatorMixin:
                     "pip": pip_won,
                 })
 
-        shop_packs, shop_golden = self.shop_packs(gold_spent)
+        shop_packs, shop_golden = self.economy.shop_packs(gold_spent)
 
         return {
             "history": sim_history,
@@ -151,8 +156,9 @@ class SimulatorMixin:
         reinvesting forever, a gold entry is worth packs / (1 - gems/gem_cost) packs.
         With the same gold the shop gives gold_cost / shop_pack_cost, plus 1 Golden Pack
         every `packs_per_golden` (counted as one pack).
-"""
-        shop_packs = self.gold_cost / self.shop_pack_cost * (1 + 1 / self.packs_per_golden)
+        """
+        economy = self.economy
+        shop_packs = self.event_type.gold_cost / economy.shop_pack_cost * (1 + 1 / economy.packs_per_golden)
         low, high = 0.0, 1.0
         for _ in range(40):
             mid = (low + high) / 2
@@ -167,7 +173,7 @@ class SimulatorMixin:
         outcomes, cumulative = self._outcome_distribution(p)
         gems = packs = previous = 0.0
         for (v, _s), c in zip(outcomes, cumulative):
-            g, b, _pip = self.rewards[v]
+            g, b, _pip = self.event_type.rewards[v]
             gems += (c - previous) * g
             packs += (c - previous) * b
             previous = c
@@ -177,19 +183,19 @@ class SimulatorMixin:
         """Packs a gold entry yields on average, reinvesting the gems won forever
         (inf if the average gems of a run are already enough to pay for the next one)."""
         gems, packs = self._averages_per_run(p)
-        if gems >= self.gem_cost:
+        if gems >= self.event_type.gem_cost:
             return float("inf")
-        return packs / (1 - gems / self.gem_cost)
+        return packs / (1 - gems / self.event_type.gem_cost)
 
     def winrate_table(self, first=48, last=66, gold=10000):
         """For each whole win rate: (win rate, average packs, difference from the shop) spending `gold`.
         Also return the first win rate from which the gems won pay for the next run on their own."""
-        entries = gold / self.gold_cost
-        shop = gold / self.shop_pack_cost * (1 + 1 / self.packs_per_golden)
+        entries = gold / self.event_type.gold_cost
+        shop = gold / self.economy.shop_pack_cost * (1 + 1 / self.economy.packs_per_golden)
         rows = []
         for wr in range(first, last + 1):
             packs = self.packs_per_gold_entry(wr / 100) * entries
             rows.append((wr, packs, packs - shop))
         self_sustaining = next(
-            (wr for wr in range(last + 1, 101) if self._averages_per_run(wr / 100)[0] >= self.gem_cost), None)
+            (wr for wr in range(last + 1, 101) if self._averages_per_run(wr / 100)[0] >= self.event_type.gem_cost), None)
         return rows, shop, self_sustaining

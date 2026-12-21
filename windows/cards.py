@@ -1,7 +1,7 @@
 """Cards of the main window."""
 import ui
 import version
-from core.manager import EventManager
+from core.economy import Economy
 from i18n import t
 from ui import Theme, font, px
 from windows.formatting import FormattingMixin
@@ -132,7 +132,7 @@ class ShopCard(ui.Card):
             parts.append(t("shop_gems_counted"))
         elif analysis["gold_per_pack"]:
             parts.append(t("shop_pack_cost", gold=FormattingMixin._num(analysis["gold_per_pack"]),
-                           shop=FormattingMixin._num(EventManager.shop_pack_cost)))
+                           shop=FormattingMixin._num(Economy.shop_pack_cost)))
         self.itemconfigure(self._note, text="  ·  ".join(parts))
 
         # Track wildcards: estimate (~), rarity icon and number

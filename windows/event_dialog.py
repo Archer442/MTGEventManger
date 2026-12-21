@@ -3,7 +3,7 @@ import tkinter as tk
 from datetime import datetime
 
 import ui
-from core.manager import EventManager
+from core.dates import parse_date
 from i18n import t
 from ui import Theme, font, px
 from windows.log_sync import DATA_LOCK
@@ -67,22 +67,26 @@ class EventDialogMixin:
         tk.Label(body, text=title, bg=Theme.CARD, fg=Theme.TEXT, font=font(18, True), padx=0).pack(
             anchor="w", pady=(0, px(16)))
 
+        max_wins, max_losses = self.manager.event_type.max_wins, self.manager.event_type.max_losses
+
         def impossible_losses(v):
-            return () if v is None else ((3,) if v == 7 else (0, 1, 2))
+            if v is None:
+                return ()
+            return (max_losses,) if v == max_wins else tuple(range(max_losses))
 
         def change_wins(v):
             s = losses_sel.value
-            if v < 7:
-                s = 3
-            elif s == 3:
+            if v < max_wins:
+                s = max_losses
+            elif s == max_losses:
                 s = None
             losses_sel.set_value(s, disabled=impossible_losses(v))
             refresh_reward()
 
         def change_losses(s):
-            if s < 3 and wins_sel.value is None:
-                wins_sel.set_value(7)
-                losses_sel.set_value(s, disabled=impossible_losses(7))
+            if s < max_losses and wins_sel.value is None:
+                wins_sel.set_value(max_wins)
+                losses_sel.set_value(s, disabled=impossible_losses(max_wins))
             refresh_reward()
 
         v0 = event_to_edit["wins"] if is_edit else None
@@ -90,22 +94,23 @@ class EventDialogMixin:
         if is_edit:
             default_method = event_to_edit["method"]
         else:
-            default_method = "gemme" if self.gem_balance >= self.manager.gem_cost else "oro"
+            default_method = "gemme" if self.gem_balance >= self.manager.event_type.gem_cost else "oro"
 
         def win_colors(method):
             """Each number of wins takes the color of its balance with the chosen currency."""
-            return {i: self.OUTCOME_COLORS[self.manager.event_balance(i, method)["outcome"]] for i in range(8)}
+            return {i: self.OUTCOME_COLORS[self.manager.economy.event_balance(i, method)["outcome"]]
+                    for i in range(max_wins + 1)}
 
         label(t("dlg_wins"))
         wins_sel = ui.SegmentedControl(
-            body, self.anim, [(i, str(i)) for i in range(8)], v0, change_wins,
+            body, self.anim, [(i, str(i)) for i in range(max_wins + 1)], v0, change_wins,
             background=Theme.CARD, width=44, height=44, size=16, digits=True,
             colors=win_colors(default_method)
         )
         wins_sel.pack(anchor="w")
         label(t("dlg_losses"), 14)
         losses_sel = ui.SegmentedControl(
-            body, self.anim, [(i, str(i)) for i in range(4)], s0, change_losses,
+            body, self.anim, [(i, str(i)) for i in range(max_losses + 1)], s0, change_losses,
             background=Theme.CARD, width=44, height=44, size=16, digits=True
         )
         losses_sel.set_value(s0, disabled=impossible_losses(v0))
@@ -152,7 +157,7 @@ class EventDialogMixin:
                 balance_label.configure(text="")
                 outcome_label.configure(text="")
                 return
-            b = self.manager.event_balance(wins_sel.value, method_sel.value, date_var.get().strip())
+            b = self.manager.economy.event_balance(wins_sel.value, method_sel.value, date_var.get().strip())
             parts = [f"{b["gems"]} {t('dlg_gems')}"]
             if b["packs"]:
                 parts.append(self._packs_text(b["packs"]))
@@ -171,12 +176,12 @@ class EventDialogMixin:
                 self._show_popup(
                     dialog, t("dlg_incomplete_title"), t("dlg_incomplete_msg"), kind="warning")
                 return
-            day = EventManager._parse_date(date_var.get().strip())
+            day = parse_date(date_var.get().strip())
             if day is None or day.year < 2000 or day > datetime.now():
                 self._show_popup(dialog, t("dlg_date_title"), t("dlg_date_msg"), kind="warning")
                 return
             date = day.strftime("%d/%m/%Y")
-            if not is_edit and method == "gemme" and self.gem_balance < self.manager.gem_cost:
+            if not is_edit and method == "gemme" and self.gem_balance < self.manager.event_type.gem_cost:
                 if not self._show_popup(
                     dialog, t("dlg_balance_title"),
                     t("dlg_balance_msg", g=self.gem_balance),

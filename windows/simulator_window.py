@@ -12,8 +12,8 @@ class SimulatorWindowMixin:
     def _open_winrate_table(self, parent, current_wr=None):
         """Average packs per 10,000 gold for each win rate, against the shop: exact values, no simulation."""
         gold = 10000
-        rows, shop, self_sustaining = self.manager.winrate_table(gold=gold)
-        threshold = self.manager.breakeven_winrate()
+        rows, shop, self_sustaining = self.manager.simulator.winrate_table(gold=gold)
+        threshold = self.manager.simulator.breakeven_winrate()
         user_wr = round(current_wr) if current_wr is not None else None
 
         window = ui.Window(parent, self.anim, t("wr_table_title"), background=Theme.CARD)
@@ -22,7 +22,7 @@ class SimulatorWindowMixin:
         inner.pack(fill=tk.BOTH, expand=True)
         tk.Label(inner, text=t("wr_table_title"), bg=Theme.CARD, fg=Theme.TEXT, font=font(18, True),
                  padx=0).pack(anchor="w")
-        tk.Label(inner, text=t("wr_table_subtitle", gold=self._num(gold), n=self._num(gold // self.manager.gold_cost),
+        tk.Label(inner, text=t("wr_table_subtitle", gold=self._num(gold), n=self._num(gold // self.manager.event_type.gold_cost),
                                  shop=self._dec(shop)),
                  bg=Theme.CARD, fg=Theme.TEXT_2, font=font(12), justify="left", wraplength=px(560),
                  padx=0).pack(anchor="w", pady=(px(4), px(14)))
@@ -124,7 +124,7 @@ class SimulatorWindowMixin:
         ))
 
         # Summary: the answer in large (average of the simulations), a few figures below; the reasons are in the "?"
-        threshold = self.manager.breakeven_winrate()
+        threshold = self.manager.simulator.breakeven_winrate()
         summary = ui.Card(body, self.anim, height=px(146))
         summary.pack(fill=tk.X, pady=(0, px(10)))
         x0 = px(20)
@@ -244,7 +244,7 @@ class SimulatorWindowMixin:
                 return
             mode = mode_sel.value
             if mode == "gold":
-                if not (2500 <= amount <= 2000000):
+                if not (self.manager.event_type.gold_cost <= amount <= 2000000):
                     self._show_popup(sim, t("sim_err_gold_title"), t("sim_err_gold_msg"), kind="warning")
                     return
                 params = {"starting_gold": amount}
@@ -258,7 +258,7 @@ class SimulatorWindowMixin:
             state["pending_wr"] = wr
             simulate_btn.set_options(text=t("btn_simulating"), enabled=False)
             ui.run_in_background(
-                sim, lambda: self.manager.simulate_events(wr, average_cycles=500, **params), show)
+                sim, lambda: self.manager.simulator.simulate_events(wr, average_cycles=500, **params), show)
 
         def show(res, error):
             state["busy"] = False
@@ -288,10 +288,10 @@ class SimulatorWindowMixin:
             low, high = res["pack_range"]
             summary.itemconfigure(r_range, text=t("sim_range", a=self._num(low), b=self._num(high)))
             summary.itemconfigure(
-                r_question, **({"text": t("sim_limit", n=self._num(self.manager.max_simulated_runs)),
+                r_question, **({"text": t("sim_limit", n=self._num(self.manager.simulator.max_simulated_runs)),
                                "fill": Theme.ORANGE} if res["interrupted_cycles"]
                               else {"text": t("sim_question"), "fill": Theme.TEXT_2}))
-            state["wc"] = self.manager.estimate_track_wildcards(round(res["avg_packs"]))
+            state["wc"] = self.manager.economy.estimate_track_wildcards(round(res["avg_packs"]))
             previous, space = r_range, px(18)
             for (img, text), n in zip(r_wc, state["wc"]):
                 summary.itemconfigure(img, state="normal")

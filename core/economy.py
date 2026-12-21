@@ -1,8 +1,12 @@
 """Costs, rewards and comparison with the shop."""
+from core.dates import parse_date
 
 
-class EconomyMixin:
-    """Part of EventManager: what a run costs, what it gives back and how it compares with the shop."""
+class Economy:
+    """What a run of an event costs, what it gives back and how it compares with the shop.
+
+    It only needs the type of event: it knows nothing about files, log or windows.
+    """
 
     shop_pack_cost = 1000
     packs_per_golden = 10
@@ -12,23 +16,24 @@ class EconomyMixin:
     packs_per_wc = 6
     packs_per_mythic_wc = 30
 
+    def __init__(self, event_type):
+        self.event_type = event_type
+
     def get_event_reward(self, wins, date=None):
         """(gems, packs, pip) for those wins, with the rewards in force on the 'dd/mm/yyyy' date (default: current)."""
-        day = self._parse_date(date)
-        prizes = self.rewards if day is None else next(
-            table for start, table in reversed(self.reward_tables) if start <= day)
+        day = parse_date(date)
+        prizes = self.event_type.rewards if day is None else self.event_type.rewards_on(day)
         return prizes.get(wins, (0, 0, 0))
 
-    def affordable_gem_entries(self, balance=None):
-        """How many extra entries the given gem balance can pay for (default: the balance of the view)."""
-        balance = self.gem_balance if balance is None else balance
-        return max(0, balance) // self.gem_cost
+    def affordable_gem_entries(self, balance):
+        """How many extra entries the given gem balance can pay for."""
+        return max(0, balance) // self.event_type.gem_cost
 
     def cost_in_gems(self, method):
         """Entry cost expressed in gems: 375 if paid with gems, 2,500 gold = 500 if paid with gold."""
         if method == "gemme":
-            return self.gem_cost
-        return self.gold_cost * self.pack_gem_value // self.shop_pack_cost
+            return self.event_type.gem_cost
+        return self.event_type.gold_cost * self.pack_gem_value // self.shop_pack_cost
 
     def event_balance(self, wins, method, date=None):
         """
@@ -37,16 +42,16 @@ class EconomyMixin:
         - net_eq: same as above, but also counting the packs at the store price (for comparison only:
           packs do not become gems and do not enter the balance)
         Play-In Points have no store price and are left out of the value.
-        Outcome: 'max' (7 wins), 'loss' (net < 0), 'profit' (the gems alone pay back the
+        Outcome: 'max' (all the wins), 'loss' (net < 0), 'profit' (the gems alone pay back the
         entry), 'partial' (even or positive only thanks to the packs).
-"""
+        """
         gems, packs, pip = self.get_event_reward(wins, date)
         cost_eq = self.cost_in_gems(method)
         packs_value = packs * self.pack_gem_value
         net = gems + packs_value - cost_eq
         liquid = gems - cost_eq
 
-        if wins >= max(self.rewards):
+        if wins >= self.event_type.max_wins:
             outcome = "max"
         elif net < 0:
             outcome = "loss"
@@ -58,8 +63,8 @@ class EconomyMixin:
         return {
             "wins": wins,
             "method": "gemme" if method == "gemme" else "oro",
-            "gold_cost": self.gold_cost if method != "gemme" else 0,
-            "gem_cost": self.gem_cost if method == "gemme" else 0,
+            "gold_cost": self.event_type.gold_cost if method != "gemme" else 0,
+            "gem_cost": self.event_type.gem_cost if method == "gemme" else 0,
             "cost_eq": cost_eq,
             "gems": gems,
             "packs": packs,
@@ -88,11 +93,11 @@ class EconomyMixin:
             g["run"] += 1
             g["wins"] += ev["wins"]
             g["losses"] += ev["losses"]
-            g["events_won"] += ev["wins"] >= 4
+            g["events_won"] += ev["wins"] >= self.event_type.wins_to_count
             g["packs"] += packs
             g["pip"] += pip
-            g["net_gems"] += gems - (self.gem_cost if ev["method"] == "gemme" else 0)
-            g["gold"] += self.gold_cost if ev["method"] == "oro" else 0
+            g["net_gems"] += gems - (self.event_type.gem_cost if ev["method"] == "gemme" else 0)
+            g["gold"] += self.event_type.gold_cost if ev["method"] == "oro" else 0
         for g in groups.values():
             matches = g["wins"] + g["losses"]
             g["wr"] = round(g["wins"] / matches * 100, 1) if matches else 0.0
@@ -110,19 +115,18 @@ class EconomyMixin:
         mythics = packs // self.packs_per_mythic_wc
         return packs // self.packs_per_wc - mythics, mythics
 
-    def shop_comparison(self):
-        """Compare the packs won in events with those the shop would sell.
+    def shop_comparison(self, gold, packs, gems, runs, per_deck=False):
+        """Compare the packs won in events with those the shop would sell for the gold spent.
         The shop's Golden Packs count as one pack each.
-        With the deck filter the comparison also includes the gems (see deck_vs_shop)."""
-        shop_packs, shop_golden_packs = self.shop_packs(self.total_gold_spent)
-        pack_difference = self.total_packs - shop_packs - shop_golden_packs
-        extra_entries = self.affordable_gem_entries()
-        per_deck = self.deck_filter is not None
+        For a single deck the comparison also includes the gems (see deck_vs_shop)."""
+        shop_packs, shop_golden_packs = self.shop_packs(gold)
+        pack_difference = packs - shop_packs - shop_golden_packs
+        extra_entries = self.affordable_gem_entries(gems)
         if per_deck:
-            pack_difference = self.deck_vs_shop(self.total_packs, self.gem_balance, self.total_gold_spent)
+            pack_difference = self.deck_vs_shop(packs, gems, gold)
             extra_entries = 0  # the gems are already in the difference
 
-        if self.total_events == 0:
+        if runs == 0:
             code = "neutral"
         elif pack_difference > 0 or (pack_difference == 0 and extra_entries > 0):
             code = "positive"
@@ -132,13 +136,13 @@ class EconomyMixin:
             code = "negative"
 
         return {
-            "packs_won": self.total_packs,
+            "packs_won": packs,
             "shop_packs": shop_packs,
             "shop_golden_packs": shop_golden_packs,
             "difference": pack_difference,
             "per_deck": per_deck,
             "extra_entries": extra_entries,
-            "gold_per_pack": round(self.total_gold_spent / self.total_packs) if self.total_packs and self.total_gold_spent else None,
-            "wildcard": self.estimate_track_wildcards(self.total_packs),
+            "gold_per_pack": round(gold / packs) if packs and gold else None,
+            "wildcard": self.estimate_track_wildcards(packs),
             "code": code
         }

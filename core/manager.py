@@ -1,23 +1,23 @@
-"""EventManager: puts together storage, log import, economy and simulator."""
+"""EventManager: recorded runs and totals of the active view."""
 import os
 from datetime import datetime
 
 import paths
-from core.economy import EconomyMixin
+from core.dates import parse_date
+from core.economy import Economy
 from core.event_types import STANDARD_BO1
 from core.log_import import LogImportMixin
-from core.simulator import SimulatorMixin
+from core.simulator import Simulator
 from core.storage import StorageMixin
 
 
-class EventManager(StorageMixin, LogImportMixin, EconomyMixin, SimulatorMixin):
-    """Recorded runs of one type of event: totals of the active view (month or lifetime, all decks or one)."""
+class EventManager(StorageMixin, LogImportMixin):
+    """Recorded runs of one type of event: totals of the active view (month or lifetime, all decks or one).
+
+    The calculations are in `economy` and `simulator`, which do not depend on the saved runs.
+    """
 
     event_type = STANDARD_BO1
-    gold_cost = event_type.gold_cost
-    gem_cost = event_type.gem_cost
-    reward_tables = event_type.reward_tables
-    rewards = reward_tables[-1][1]  # current rewards, used by the simulator
 
     DATA_DIR = paths.DATA_DIR
     IMPORTED_FILE = os.path.join(DATA_DIR, "log_importati.txt")
@@ -29,6 +29,8 @@ class EventManager(StorageMixin, LogImportMixin, EconomyMixin, SimulatorMixin):
     def __init__(self):
         """Set up the manager, create the data folder if missing and load the current month."""
         os.makedirs(self.DATA_DIR, exist_ok=True)
+        self.economy = Economy(self.event_type)
+        self.simulator = Simulator(self.economy)
 
         self.mode = "month"
         self.selected_month = datetime.now().strftime("%Y_%m")
@@ -70,7 +72,7 @@ class EventManager(StorageMixin, LogImportMixin, EconomyMixin, SimulatorMixin):
 
     def add_to_totals(self, wins, losses, payment_method, date=None):
         """Add the rewards and subtract the costs of a single event in the active totals."""
-        prizes = self.get_event_reward(wins, date)
+        prizes = self.economy.get_event_reward(wins, date)
 
         self.gem_balance += prizes[0]
         self.total_packs += prizes[1]
@@ -80,13 +82,13 @@ class EventManager(StorageMixin, LogImportMixin, EconomyMixin, SimulatorMixin):
         self.total_losses += losses
         self.total_events += 1
 
-        if wins >= 4:
+        if wins >= self.event_type.wins_to_count:
             self.events_won += 1
 
         if payment_method == "oro":
-            self.total_gold_spent += self.gold_cost
+            self.total_gold_spent += self.event_type.gold_cost
         elif payment_method == "gemme":
-            self.gem_balance -= self.gem_cost
+            self.gem_balance -= self.event_type.gem_cost
 
     def _reload_active_view(self):
         """Reload the totals for the currently selected mode."""
@@ -136,19 +138,25 @@ class EventManager(StorageMixin, LogImportMixin, EconomyMixin, SimulatorMixin):
         return round((self.total_wins / total_matches) * 100, 1)
 
     def event_winrate(self):
-        """Return the percentage of events finished with at least 4 wins (counted as won)."""
+        """Return the percentage of events that count as won."""
         if self.total_events == 0:
             return 0.0
         return round((self.events_won / self.total_events) * 100, 1)
+
+    def shop_comparison(self):
+        """Compare the active view with the shop (see Economy.shop_comparison)."""
+        return self.economy.shop_comparison(
+            self.total_gold_spent, self.total_packs, self.gem_balance, self.total_events,
+            per_deck=self.deck_filter is not None)
 
     def overall_gem_balance(self):
         """Gems won minus gems spent over ALL the months: gems do not reset when a month starts."""
         balance = 0
         for path in self._month_files():
             for ev in self.read_events_file(path):
-                balance += self.get_event_reward(ev["wins"], ev["date"])[0]
+                balance += self.economy.get_event_reward(ev["wins"], ev["date"])[0]
                 if ev["method"] == "gemme":
-                    balance -= self.gem_cost
+                    balance -= self.event_type.gem_cost
         return balance
 
     def get_event_history(self, filtered=True):
@@ -163,5 +171,5 @@ class EventManager(StorageMixin, LogImportMixin, EconomyMixin, SimulatorMixin):
         if filtered:
             events = [ev for ev in events if self.passes_filter(ev["deck"])]
         # The sort is stable: within the same day the insertion order is kept
-        events.sort(key=lambda ev: self._parse_date(ev["date"]) or datetime.min)
+        events.sort(key=lambda ev: parse_date(ev["date"]) or datetime.min)
         return events[::-1]

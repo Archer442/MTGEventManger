@@ -44,11 +44,11 @@ class DeckSummaryMixin:
         table.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=px(8))
 
         l_w, l_l = ("W", "L") if i18n.language() == "en" else ("V", "S")
-        threshold = self.manager.breakeven_winrate()
+        threshold = self.manager.simulator.breakeven_winrate()
         rows = []
         with DATA_LOCK:
             period_events = self.manager.get_event_history(filtered=False)  # all the decks, even with the filter active
-        for g in self.manager.deck_summary(period_events):
+        for g in self.manager.economy.deck_summary(period_events):
             wr_color = self._wr_color(g["wr"], threshold)
             vs = g["vs_shop"]
             rows.append({"v": 0, "s": 0, "cells": [

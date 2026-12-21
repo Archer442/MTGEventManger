@@ -11,6 +11,11 @@ class EventType:
     key: str
     gold_cost: int
     gem_cost: int
+    # A run ends when it reaches one of these two
+    max_wins: int
+    max_losses: int
+    # From this many wins on, the run counts as won in the statistics
+    wins_to_count: int
     # (start date, {wins: (gems, packs, pip)}), oldest first.
     # If Wizards changes the rewards, append an entry with its start date and leave the previous
     # ones alone: each run uses the table in force on its day, so the history does not change.
@@ -18,6 +23,20 @@ class EventType:
     # Parts of MTGA's internal event name (lowercase): at least one must appear, none of the excluded ones
     log_names: tuple
     log_exclusions: tuple = ()
+
+    @property
+    def rewards(self):
+        """Current rewards: {wins: (gems, packs, pip)}."""
+        return self.reward_tables[-1][1]
+
+    def rewards_on(self, day):
+        """Rewards in force on that day (a datetime)."""
+        return next(table for start, table in reversed(self.reward_tables) if start <= day)
+
+    def is_final_score(self, wins, losses):
+        """True if a run can end with this score."""
+        return (wins == self.max_wins and 0 <= losses < self.max_losses) or (
+            losses == self.max_losses and 0 <= wins < self.max_wins)
 
     def matches(self, event_name):
         """Tell whether MTGA's internal event name belongs to this type of event."""
@@ -31,6 +50,9 @@ STANDARD_BO1 = EventType(
     key="standard_bo1",
     gold_cost=2500,
     gem_cost=375,
+    max_wins=7,
+    max_losses=3,
+    wins_to_count=4,
     reward_tables=(
         (datetime.min, {
             0: (25, 0, 0),

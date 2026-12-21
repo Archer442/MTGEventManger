@@ -5,6 +5,7 @@ import re
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime
 from unittest import mock
 
@@ -13,8 +14,10 @@ sys.path.insert(0, ROOT)
 
 import i18n
 import paths
+from core.economy import Economy
 from core.event_types import STANDARD_BO1
 from core.manager import EventManager
+from core.simulator import Simulator
 
 
 def course(uid, wins, losses, **extra):
@@ -155,43 +158,60 @@ class TestStorage(WithTempDirs):
         self.m.add_event(7, 0, "gemme", "11/12/2026")
         self.assertEqual(len(self.events()), 2)
 
-    def test_new_rewards_keep_history(self):
-        new_rewards = dict(EventManager.rewards)
-        new_rewards[7] = (1000, 5, 0)
-        tables = EventManager.reward_tables + ((datetime(2027, 1, 1), new_rewards),)
-        with mock.patch.multiple(EventManager, reward_tables=tables, rewards=new_rewards):
-            self.assertEqual(self.m.get_event_reward(7, "31/12/2026")[0], 500)
-            self.assertEqual(self.m.get_event_reward(7, "01/01/2027")[0], 1000)
-            self.assertEqual(self.m.get_event_reward(7)[0], 1000)
-
     def test_deck_comparison_counts_gems(self):
         for _ in range(10):
             self.m.add_event(3, 3, "oro", "10/12/2026", "Gold")
             self.m.add_event(3, 3, "gemme", "10/12/2026", "Gems")
-        vs = {g["deck"]: g["vs_shop"] for g in self.m.deck_summary(self.m.get_event_history())}
+        vs = {g["deck"]: g["vs_shop"] for g in self.m.economy.deck_summary(self.m.get_event_history())}
         self.assertEqual(vs, {"Gold": -7.0, "Gems": 1.2})
         self.m.set_deck_filter("Gold")
         self.assertEqual(self.m.shop_comparison()["difference"], -7.0)
 
 
 class TestMath(unittest.TestCase):
+    def setUp(self):
+        self.sim = Simulator(Economy(STANDARD_BO1))
+
+    def test_new_rewards_keep_history(self):
+        new_rewards = {**STANDARD_BO1.rewards, 7: (1000, 5, 0)}
+        economy = Economy(replace(
+            STANDARD_BO1, reward_tables=STANDARD_BO1.reward_tables + ((datetime(2027, 1, 1), new_rewards),)))
+        self.assertEqual(economy.get_event_reward(7, "31/12/2026")[0], 500)
+        self.assertEqual(economy.get_event_reward(7, "01/01/2027")[0], 1000)
+        self.assertEqual(economy.get_event_reward(7)[0], 1000)
+
+    def test_final_scores(self):
+        finals = {(w, l) for w in range(9) for l in range(5) if STANDARD_BO1.is_final_score(w, l)}
+        self.assertEqual(finals, {(w, 3) for w in range(7)} | {(7, l) for l in range(3)})
+
+    def test_event_with_other_rules(self):
+        """Economy and simulator follow the event they receive (made-up event: 2 wins or 1 loss)."""
+        sim = Simulator(Economy(replace(
+            STANDARD_BO1, gold_cost=1000, gem_cost=200, max_wins=2, max_losses=1, wins_to_count=1,
+            reward_tables=((datetime.min, {0: (0, 0, 0), 1: (0, 1, 0), 2: (100, 2, 0)}),))))
+        outcomes, cumulative = sim._outcome_distribution(0.5)
+        self.assertEqual(outcomes, [(0, 1), (1, 1), (2, 0)])
+        self.assertEqual(cumulative, [0.5, 0.75, 1.0])
+        self.assertAlmostEqual(sim.packs_per_gold_entry(0.5), 0.75 / (1 - 25 / 200))
+        res = sim.simulate_events(100, num_events=3, average_cycles=3)
+        self.assertEqual((res["total_packs"], res["gold_spent"], res["events_won"]), (6, 2000, 3))  # the third is paid with gems
+        self.assertEqual(sim.economy.event_balance(2, "oro")["outcome"], "max")
+
     def test_event_type_recognized_by_name(self):
         for name, expected in (("Constructed_Event_2026", True), ("Trad_Constructed_Event_2026", False),
                                ("Constructed_BestOf3", False), ("Historic_Constructed_Event", False), (None, False)):
             self.assertEqual(STANDARD_BO1.matches(name), expected, name)
 
     def test_probabilities_and_threshold(self):
-        m = EventManager.__new__(EventManager)
         for p in range(101):
-            self.assertAlmostEqual(m._outcome_distribution(p / 100)[1][-1], 1)
-        self.assertEqual(m.breakeven_winrate(), 54)
-        self.assertEqual(m.winrate_table()[2], 71)
+            self.assertAlmostEqual(self.sim._outcome_distribution(p / 100)[1][-1], 1)
+        self.assertEqual(self.sim.breakeven_winrate(), 54)
+        self.assertEqual(self.sim.winrate_table()[2], 71)
 
     def test_simulator_reports_limit(self):
-        m = EventManager.__new__(EventManager)
-        self.assertEqual(m.simulate_events(50, starting_gold=10000, average_cycles=20)["interrupted_cycles"], 0)
-        self.assertEqual(m.simulate_events(100, starting_gold=2500, average_cycles=3)["interrupted_cycles"], 3)
-        self.assertEqual(m.simulate_events(100, num_events=10, average_cycles=3)["interrupted_cycles"], 0)
+        self.assertEqual(self.sim.simulate_events(50, starting_gold=10000, average_cycles=20)["interrupted_cycles"], 0)
+        self.assertEqual(self.sim.simulate_events(100, starting_gold=2500, average_cycles=3)["interrupted_cycles"], 3)
+        self.assertEqual(self.sim.simulate_events(100, num_events=10, average_cycles=3)["interrupted_cycles"], 0)
 
 
 class TestTextsAndPaths(WithTempDirs):

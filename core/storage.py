@@ -58,14 +58,6 @@ class StorageMixin:
         return (line + f";{deck}" if deck else line) + "\n"
 
     @staticmethod
-    def _parse_date(text):
-        """A 'dd/mm/yyyy' date as datetime, None if it is not valid."""
-        try:
-            return datetime.strptime(text or "", "%d/%m/%Y")
-        except ValueError:
-            return None
-
-    @staticmethod
     def _read_lines(file_path, errors="replace"):
         """Non-empty lines of the file: the index of each event is its position in this list."""
         with open(file_path, "r", encoding="utf-8", errors=errors) as f:
