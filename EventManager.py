@@ -7,6 +7,8 @@ import random
 import re
 import time
 
+import percorsi
+
 
 class EventManager:
     # Costanti di costo degli eventi e shop
@@ -15,15 +17,11 @@ class EventManager:
     costo_busta_shop = 1000
     buste_per_golden = 10
 
-    # Percorso fisso nella cartella Documenti dell'utente
-    CARTELLA_DATI = os.path.join(os.path.expanduser("~"), "Documents", "MTGA_Event_Manager", "dati")
+    CARTELLA_DATI = percorsi.CARTELLA_DATI
     FILE_IMPORTATI = os.path.join(CARTELLA_DATI, "log_importati.txt")
     FILE_METODI = os.path.join(CARTELLA_DATI, "metodi_ingresso.json")
 
-    # Percorso standard del Player.log di MTG Arena su Windows
-    CARTELLA_LOG_MTGA = os.path.join(
-        os.path.expanduser("~"), "AppData", "LocalLow", "Wizards Of The Coast", "MTGA"
-    )
+    CARTELLA_LOG_MTGA = percorsi.CARTELLA_LOG_MTGA
     PERCORSO_LOG_MTGA = os.path.join(CARTELLA_LOG_MTGA, "Player.log")
     PERCORSO_LOG_PRECEDENTE = os.path.join(CARTELLA_LOG_MTGA, "Player-prev.log")
 
@@ -33,23 +31,22 @@ class EventManager:
         "explorer", "pioneer", "brawl", "draft", "sealed", "mwm"
     )
 
-    NOMI_MESI = {
-        "01": "Gennaio", "02": "Febbraio", "03": "Marzo", "04": "Aprile",
-        "05": "Maggio", "06": "Giugno", "07": "Luglio", "08": "Agosto",
-        "09": "Settembre", "10": "Ottobre", "11": "Novembre", "12": "Dicembre"
-    }
-
-    # Tabella ricompense BO1: chiave = vittorie, valore = (gemme, buste, pip)
-    ricompense = {
-        0: (25, 0, 0),
-        1: (50, 0, 0),
-        2: (75, 1, 0),
-        3: (200, 1, 0),
-        4: (300, 1, 0),
-        5: (400, 2, 0),
-        6: (450, 2, 0),
-        7: (500, 3, 1)
-    }
+    # Ricompense BO1: chiave = vittorie, valore = (gemme, buste, pip).
+    # Se Wizards cambia i premi si aggiunge in fondo una voce con la data d'inizio, senza toccare
+    # le precedenti: ogni run usa la tabella in vigore nel suo giorno e lo storico non cambia.
+    tabelle_premi = [
+        (datetime.min, {
+            0: (25, 0, 0),
+            1: (50, 0, 0),
+            2: (75, 1, 0),
+            3: (200, 1, 0),
+            4: (300, 1, 0),
+            5: (400, 2, 0),
+            6: (450, 2, 0),
+            7: (500, 3, 1)
+        }),
+    ]
+    ricompense = tabelle_premi[-1][1]  # premi attuali, usati dal simulatore
 
     METODI_VALIDI = ("oro", "gemme")
 
@@ -71,7 +68,8 @@ class EventManager:
 
         # Stato della lettura incrementale di Player.log: si leggono solo i byte nuovi
         self._offset_log = None
-        self._ctime_log = None
+        self._id_file_log = None
+        self._id_in_sospeso = set()  # run già salvate il cui ID non è ancora finito su FILE_IMPORTATI
         self._ultima_data_log = None
         self._ordine_data = None  # "dmy", "mdy" o None se non ancora deducibile
 
@@ -102,21 +100,11 @@ class EventManager:
         ]
 
     def lista_mesi_registrati(self):
-        """
-        Restituisce la lista ordinata (dal più recente al più vecchio) di tuple
-        (chiave_mese, etichetta_leggibile), es. ('2026_12', 'Dicembre 2026').
-        Include sempre almeno il mese corrente.
-        """
+        """Chiavi 'YYYY_MM' dei mesi registrati, dal più recente; include sempre il mese corrente."""
         chiavi = {datetime.now().strftime("%Y_%m")}
         for percorso in self._file_mensili():
             chiavi.add(os.path.basename(percorso)[7:14])
-
-        risultato = []
-        for chiave in sorted(chiavi, reverse=True):
-            anno, mese = chiave.split("_")
-            nome_mese = self.NOMI_MESI.get(mese, mese)
-            risultato.append((chiave, f"{nome_mese} {anno}"))
-        return risultato
+        return sorted(chiavi, reverse=True)
 
     @staticmethod
     def pulisci_mazzo(nome):
@@ -132,18 +120,31 @@ class EventManager:
         riga = f"{data};{vittorie};{sconfitte};{metodo}"
         return (riga + f";{mazzo}" if mazzo else riga) + "\n"
 
-    def aggiungi_evento(self, vittorie, sconfitte, metodo_pagamento, data_custom=None, mazzo=""):
-        """Salva un nuovo evento sul file del mese corretto e aggiorna i totali in memoria."""
+    @staticmethod
+    def _data(testo):
+        """Data 'gg/mm/aaaa' come datetime, None se non è valida."""
+        try:
+            return datetime.strptime(testo or "", "%d/%m/%Y")
+        except ValueError:
+            return None
+
+    def aggiungi_evento(self, vittorie, sconfitte, metodo_pagamento, data_custom=None, mazzo="", incerto=False):
+        """Salva un nuovo evento sul file del mese corretto e aggiorna i totali in memoria.
+        Con incerto=True la valuta è solo presunta: nel file il metodo è seguito da '?'.
+        Restituisce {"file", "indice"} della riga scritta."""
         data = data_custom if data_custom else datetime.now().strftime("%d/%m/%Y")
+        mazzo = self.pulisci_mazzo(mazzo)
         percorso_target = self.nomefile_mese(data)
 
-        with open(percorso_target, "a", encoding="utf-8") as f:
-            f.write(self._riga_evento(data, vittorie, sconfitte, metodo_pagamento, self.pulisci_mazzo(mazzo)))
+        righe = self._leggi_righe(percorso_target, "surrogateescape") if os.path.exists(percorso_target) else []
+        righe.append(self._riga_evento(
+            data, vittorie, sconfitte, metodo_pagamento + ("?" if incerto else ""), mazzo))
+        self._scrivi_righe(percorso_target, righe)
 
         percorso_attivo = self.nomefile_mese(chiave_mese=self.mese_selezionato)
-        if (self.modalita == "lifetime" or percorso_target == percorso_attivo) \
-                and self.passa_filtro(self.pulisci_mazzo(mazzo)):
-            self.aggiorna_dati(vittorie, sconfitte, metodo_pagamento)
+        if (self.modalita == "lifetime" or percorso_target == percorso_attivo) and self.passa_filtro(mazzo):
+            self.aggiorna_dati(vittorie, sconfitte, metodo_pagamento, data)
+        return {"file": percorso_target, "indice": len(righe) - 1}
 
     def passa_filtro(self, mazzo):
         """True se una run con questo mazzo rientra nel filtro attivo."""
@@ -162,9 +163,9 @@ class EventManager:
                 conteggio[ev["mazzo"]] = conteggio.get(ev["mazzo"], 0) + 1
         return sorted(conteggio, key=lambda m: (m == "", -conteggio[m], m.lower()))
 
-    def aggiorna_dati(self, vittorie, sconfitte, metodo_pagamento):
+    def aggiorna_dati(self, vittorie, sconfitte, metodo_pagamento, data=None):
         """Somma le ricompense e scala i costi di un singolo evento ai contatori attivi."""
-        premi = self.get_ricompensa_evento(vittorie)
+        premi = self.get_ricompensa_evento(vittorie, data)
 
         self.saldo_gemme += premi[0]
         self.tot_buste += premi[1]
@@ -183,10 +184,14 @@ class EventManager:
             self.saldo_gemme -= self.costo_gemme
 
     @staticmethod
-    def _leggi_righe(percorso_file):
+    def _leggi_righe(percorso_file, errori="replace"):
         """Righe non vuote del file: l'indice di ogni evento è la sua posizione in questa lista."""
-        with open(percorso_file, "r", encoding="utf-8", errors="replace") as f:
+        with open(percorso_file, "r", encoding="utf-8", errors=errori) as f:
             return [r for r in f if r.strip()]
+
+    @staticmethod
+    def _scrivi_righe(percorso_file, righe):
+        percorsi.scrivi_file(percorso_file, "".join(r if r.endswith("\n") else r + "\n" for r in righe))
 
     def leggi_eventi_file(self, percorso_file):
         """Legge un file mensile e restituisce una lista di dizionari con i riferimenti alla riga."""
@@ -201,6 +206,8 @@ class EventManager:
                 vittorie, sconfitte = int(vittorie), int(sconfitte)
             except ValueError:
                 continue  # riga danneggiata: la si ignora senza bloccare il programma
+            incerto = metodo_pagamento.endswith("?")
+            metodo_pagamento = metodo_pagamento.rstrip("?")
             eventi.append({
                 "file": percorso_file,
                 "indice": idx,
@@ -208,6 +215,7 @@ class EventManager:
                 "vittorie": vittorie,
                 "sconfitte": sconfitte,
                 "metodo": metodo_pagamento if metodo_pagamento in self.METODI_VALIDI else "oro",
+                "incerto": incerto,
                 "mazzo": parti[4].strip() if len(parti) > 4 else ""
             })
         return eventi
@@ -217,31 +225,41 @@ class EventManager:
         if not os.path.exists(percorso_file):
             return
 
-        righe = self._leggi_righe(percorso_file)
+        righe = self._leggi_righe(percorso_file, "surrogateescape")
         if 0 <= indice_riga < len(righe):
             righe.pop(indice_riga)
-            with open(percorso_file, "w", encoding="utf-8") as f:
-                f.writelines(righe)
+            self._scrivi_righe(percorso_file, righe)
 
         self._ricarica_vista_attiva()
 
-    def modifica_evento(self, percorso_file, indice_riga, nuove_vittorie, nuove_sconfitte, nuovo_metodo, mazzo=None):
-        """Aggiorna i valori di una riga esistente mantenendo la data originale e ricalcola.
-        Con mazzo=None il mazzo già salvato resta invariato."""
+    def modifica_evento(self, percorso_file, indice_riga, nuove_vittorie, nuove_sconfitte, nuovo_metodo, mazzo=None,
+                        data=None):
+        """Aggiorna una riga esistente e ricalcola. Con mazzo=None o data=None resta il valore già salvato.
+        Se la data cambia mese, la riga passa al file di quel mese.
+        Restituisce {"file", "indice"} della riga aggiornata (None se non esiste)."""
         if not os.path.exists(percorso_file):
-            return
+            return None
 
-        righe = self._leggi_righe(percorso_file)
-        if 0 <= indice_riga < len(righe):
-            parti = righe[indice_riga].strip().split(";", 4)
-            if mazzo is None:
-                mazzo = parti[4] if len(parti) > 4 else ""
+        righe = self._leggi_righe(percorso_file, "surrogateescape")
+        if not 0 <= indice_riga < len(righe):
+            return None
+        parti = righe[indice_riga].strip().split(";", 4)
+        if mazzo is None:
+            mazzo = parti[4] if len(parti) > 4 else ""
+        destinazione = self.nomefile_mese(data) if data and data != parti[0] else percorso_file
+        if destinazione == percorso_file:
             righe[indice_riga] = self._riga_evento(
-                parti[0], nuove_vittorie, nuove_sconfitte, nuovo_metodo, self.pulisci_mazzo(mazzo))
-            with open(percorso_file, "w", encoding="utf-8") as f:
-                f.writelines(righe)
+                data or parti[0], nuove_vittorie, nuove_sconfitte, nuovo_metodo, self.pulisci_mazzo(mazzo))
+            self._scrivi_righe(percorso_file, righe)
+            posizione = {"file": percorso_file, "indice": indice_riga}
+        else:
+            # Prima si aggiunge e poi si toglie: un'interruzione può lasciare un doppione, mai perdere la run
+            posizione = self.aggiungi_evento(nuove_vittorie, nuove_sconfitte, nuovo_metodo, data, mazzo)
+            righe.pop(indice_riga)
+            self._scrivi_righe(percorso_file, righe)
 
         self._ricarica_vista_attiva()
+        return posizione
 
     def _ricarica_vista_attiva(self):
         """Ricarica i contatori in base alla modalità attualmente selezionata."""
@@ -257,7 +275,7 @@ class EventManager:
         self.azzera_contatori()
         for ev in self.leggi_eventi_file(self.nomefile_mese(chiave_mese=chiave_mese)):
             if self.passa_filtro(ev["mazzo"]):
-                self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
+                self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"], ev["data"])
 
     def carica_mese_corrente(self):
         """Azzera i contatori e ricalcola tutto leggendo il file del mese attuale."""
@@ -270,7 +288,7 @@ class EventManager:
         for percorso in self._file_mensili():
             for ev in self.leggi_eventi_file(percorso):
                 if self.passa_filtro(ev["mazzo"]):
-                    self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"])
+                    self.aggiorna_dati(ev["vittorie"], ev["sconfitte"], ev["metodo"], ev["data"])
 
     def azzera_contatori(self):
         """Riporta a zero tutte le variabili di stato prima di un nuovo caricamento."""
@@ -296,9 +314,12 @@ class EventManager:
             return 0.0
         return round((self.eventi_vinti / self.eventi_tot) * 100, 1)
 
-    def get_ricompensa_evento(self, vittorie):
-        """Restituisce la tupla (gemme, buste, pip) per un dato numero di vittorie."""
-        return self.ricompense.get(vittorie, (0, 0, 0))
+    def get_ricompensa_evento(self, vittorie, data=None):
+        """(gemme, buste, pip) per quelle vittorie, con i premi in vigore alla data 'gg/mm/aaaa' (default: attuali)."""
+        giorno = self._data(data)
+        premi = self.ricompense if giorno is None else next(
+            tabella for inizio, tabella in reversed(self.tabelle_premi) if inizio <= giorno)
+        return premi.get(vittorie, (0, 0, 0))
 
     def calcola_eventi_in_gemme(self, saldo=None):
         """Calcola quanti ingressi extra sono pagabili con il saldo gemme indicato (default: quello della vista)."""
@@ -317,7 +338,7 @@ class EventManager:
             return self.costo_gemme
         return self.costo_oro * self.valore_busta_gemme // self.costo_busta_shop
 
-    def bilancio_evento(self, vittorie, metodo):
+    def bilancio_evento(self, vittorie, metodo, data=None):
         """
         Bilancio di una run, tenendo separate le risorse:
         - liquido_eq: gemme ricevute meno il costo d'ingresso in gemme (la valuta che finanzia nuovi ingressi)
@@ -327,7 +348,7 @@ class EventManager:
         Classe: 'massimo' (7 vittorie), 'perdita' (netto < 0), 'profitto' (le gemme ripagano da sole
         l'ingresso), 'intermedio' (in pari o in attivo solo grazie alle buste).
         """
-        gemme, buste, pip = self.get_ricompensa_evento(vittorie)
+        gemme, buste, pip = self.get_ricompensa_evento(vittorie, data)
         costo_eq = self.costo_in_gemme(metodo)
         valore_buste = buste * self.valore_busta_gemme
         netto = gemme + valore_buste - costo_eq
@@ -363,10 +384,15 @@ class EventManager:
         saldo = 0
         for percorso in self._file_mensili():
             for ev in self.leggi_eventi_file(percorso):
-                saldo += self.get_ricompensa_evento(ev["vittorie"])[0]
+                saldo += self.get_ricompensa_evento(ev["vittorie"], ev["data"])[0]
                 if ev["metodo"] == "gemme":
                     saldo -= self.costo_gemme
         return saldo
+
+    def confronto_mazzo(self, buste, gemme_nette, oro):
+        """Buste in più (o in meno) dello shop per un singolo mazzo, contando anche le gemme al prezzo dello store.
+        Senza le gemme, un mazzo giocato con ingressi in gemme sembrerebbe gratis."""
+        return round(buste + gemme_nette / self.valore_busta_gemme - sum(self.buste_shop(oro)), 1)
 
     def riepilogo_mazzi(self, eventi):
         """Statistiche per mazzo sugli eventi indicati, dal mazzo più giocato al meno giocato."""
@@ -376,7 +402,7 @@ class EventManager:
                 "mazzo": ev.get("mazzo", ""), "run": 0, "vittorie": 0, "sconfitte": 0,
                 "eventi_vinti": 0, "buste": 0, "pip": 0, "gemme_nette": 0, "oro": 0,
             })
-            gemme, buste, pip = self.get_ricompensa_evento(ev["vittorie"])
+            gemme, buste, pip = self.get_ricompensa_evento(ev["vittorie"], ev.get("data"))
             g["run"] += 1
             g["vittorie"] += ev["vittorie"]
             g["sconfitte"] += ev["sconfitte"]
@@ -389,7 +415,7 @@ class EventManager:
             partite = g["vittorie"] + g["sconfitte"]
             g["wr"] = round(g["vittorie"] / partite * 100, 1) if partite else 0.0
             g["wr_eventi"] = round(g["eventi_vinti"] / g["run"] * 100, 1)
-            g["vs_shop"] = g["buste"] - sum(self.buste_shop(g["oro"]))
+            g["vs_shop"] = self.confronto_mazzo(g["buste"], g["gemme_nette"], g["oro"])
         return sorted(gruppi.values(), key=lambda g: (g["mazzo"] == "", -g["run"], -g["wr"]))
 
     def get_storico_eventi(self, filtra=True):
@@ -403,7 +429,9 @@ class EventManager:
                 eventi.extend(self.leggi_eventi_file(percorso))
         if filtra:
             eventi = [ev for ev in eventi if self.passa_filtro(ev["mazzo"])]
-        return list(reversed(eventi))
+        # L'ordinamento è stabile: a parità di giorno resta l'ordine di inserimento
+        eventi.sort(key=lambda ev: self._data(ev["data"]) or datetime.min)
+        return eventi[::-1]
 
     # =========================================================================
     # PARSER AUTOMATICO LOG MTG ARENA (Player.log)
@@ -440,8 +468,7 @@ class EventManager:
             if len(chiavi_corso) > 600:  # metodo e mazzo degli ultimi ~300 corsi
                 for vecchia in chiavi_corso[:-600]:
                     metodi.pop(vecchia, None)
-            with open(self.FILE_METODI, "w", encoding="utf-8") as f:
-                json.dump(metodi, f)
+            percorsi.scrivi_file(self.FILE_METODI, json.dumps(metodi))
         except Exception:
             pass
 
@@ -515,7 +542,13 @@ class EventManager:
         return blocchi
 
     def _blocchi_in_fetta(self, testo):
-        date_trovate = [(m.start(), m.groups()) for m in self._RE_DATA_LOG.finditer(testo)]
+        # Valgono solo le date nelle intestazioni: quelle dentro un JSON (es. la scadenza di un evento)
+        # non dicono quando è stata scritta la riga
+        date_trovate = []
+        for m in self._RE_DATA_LOG.finditer(testo):
+            prima = testo[testo.rfind("\n", 0, m.start()) + 1:m.start()]
+            if "{" not in prima and '"' not in prima:
+                date_trovate.append((m.start(), m.groups()))
         if self._ordine_data is None:
             self._ordine_data = self._deduci_ordine_data([g for _p, g in date_trovate])
         posizioni = [p for p, _g in date_trovate]
@@ -637,7 +670,8 @@ class EventManager:
                 if isinstance(wins, int) and isinstance(losses, int):
                     run_finita = modulo in {"ClaimPrize", "Complete", "EventComplete"} or wins == 7 or losses == 3
                     score_valido = (wins == 7 and 0 <= losses <= 2) or (losses == 3 and 0 <= wins <= 6)
-                    if run_finita and score_valido:
+                    # Una run conclusa ricompare nei log successivi: vale la data della prima volta
+                    if run_finita and score_valido and course_id not in run_concluse:
                         run_concluse[course_id] = {
                             "uid": course_id,
                             "data": data_blocco,
@@ -653,6 +687,29 @@ class EventManager:
         for data_blocco, blocco in self._blocchi_rilevanti(testo):
             self._cerca_pagamenti(blocco, metodi)
             self._cerca_corsi(blocco, data_blocco, metodi, run_concluse)
+
+    def _importa_run(self, run_concluse, metodi):
+        """Salva le run concluse non ancora importate e restituisce quelle nuove."""
+        for uid in list(self._id_in_sospeso):
+            self._salva_id_importato(uid)
+            self._id_in_sospeso.discard(uid)
+        gia_importati = self._carica_id_importati()
+        nuovi = []
+        for uid, dati in run_concluse.items():
+            if uid in gia_importati:
+                continue
+            certo = metodi.get(uid)
+            dati["metodo"] = certo or metodi.get("_ultimo_metodo") or "oro"
+            dati["incerto"] = not certo
+            dati["mazzo"] = metodi.get("mazzo:" + uid, "")
+            self.aggiungi_evento(
+                dati["vittorie"], dati["sconfitte"], dati["metodo"], data_custom=dati["data"], mazzo=dati["mazzo"],
+                incerto=dati["incerto"])
+            self._id_in_sospeso.add(uid)
+            self._salva_id_importato(uid)
+            self._id_in_sospeso.discard(uid)
+            nuovi.append(dati)
+        return nuovi
 
     @staticmethod
     def _leggi_da(percorso, offset):
@@ -693,48 +750,39 @@ class EventManager:
 
         try:
             stat = os.stat(percorso)
-            # MTGA ricrea Player.log a ogni avvio: in quel caso si riparte dall'inizio
-            if stat.st_size < (self._offset_log or 0) or stat.st_ctime != self._ctime_log:
+            # MTGA ricrea Player.log a ogni avvio: in quel caso si riparte dall'inizio.
+            # Fuori da Windows st_ctime cambia a ogni scrittura, quindi lì si guarda l'inode.
+            id_file = stat.st_ctime if os.name == "nt" else stat.st_ino
+            if stat.st_size < (self._offset_log or 0) or id_file != self._id_file_log:
                 self._offset_log = None
             lettura_completa = not solo_nuove_modifiche or self._offset_log is None
             if lettura_completa:
                 self._offset_log = 0
                 self._ultima_data_log = None
                 self._ordine_data = None
-                # Il log della sessione precedente serve solo a recuperare come sono stati pagati i corsi
+                # Log della sessione precedente: pagamenti e run concluse mentre l'app era chiusa
                 if os.path.exists(self.PERCORSO_LOG_PRECEDENTE) and percorso_custom is None:
                     testo_prec, _ = self._leggi_da(self.PERCORSO_LOG_PRECEDENTE, 0)
-                    for _data, blocco in self._blocchi_rilevanti(testo_prec):
-                        self._cerca_pagamenti(blocco, metodi)
-                        self._cerca_corsi(blocco, "", metodi, {})
+                    self._analizza_testo(testo_prec, metodi, run_concluse)
                     self._ultima_data_log = None
                     self._ordine_data = None
             elif stat.st_size == self._offset_log:
                 return {"stato": "nessuna_novita", "importati": 0, "messaggio": ""}
 
-            self._ctime_log = stat.st_ctime
+            self._id_file_log = id_file
             contenuto, self._offset_log = self._leggi_da(percorso, self._offset_log)
         except Exception as e:
             self._offset_log = None
             return {"stato": "errore", "importati": 0, "messaggio": str(e)}
 
-        self._analizza_testo(contenuto, metodi, run_concluse)
-        if json.dumps(metodi, sort_keys=True) != metodi_prima:
-            self._salva_metodi_salvati(metodi)
-
-        gia_importati = self._carica_id_importati()
-        nuovi_importati = []
-
-        for uid, dati in run_concluse.items():
-            if uid in gia_importati:
-                continue
-            dati["metodo"] = metodi.get(uid) or metodi.get("_ultimo_metodo") or "oro"
-            dati["mazzo"] = metodi.get("mazzo:" + uid, "")
-            self.aggiungi_evento(
-                dati["vittorie"], dati["sconfitte"], dati["metodo"], data_custom=dati["data"], mazzo=dati["mazzo"])
-            self._salva_id_importato(uid)
-            gia_importati.add(uid)
-            nuovi_importati.append(dati)
+        try:
+            self._analizza_testo(contenuto, metodi, run_concluse)
+            if json.dumps(metodi, sort_keys=True) != metodi_prima:
+                self._salva_metodi_salvati(metodi)
+            nuovi_importati = self._importa_run(run_concluse, metodi)
+        except Exception:
+            self._offset_log = None  # la prossima lettura riparte dall'inizio, così nessuna run va persa
+            raise
 
         if nuovi_importati:
             self._ricarica_vista_attiva()
@@ -772,6 +820,8 @@ class EventManager:
     # =========================================================================
     # SIMULATORE MONTE CARLO
     # =========================================================================
+    limite_run_simulate = 10000  # con un win rate alto le gemme pagano ogni run e l'oro non finirebbe mai
+
     @staticmethod
     def _distribuzione_esiti(p):
         """
@@ -803,7 +853,7 @@ class EventManager:
         oro_speso = saldo_gemme = tot_buste = tot_pip = 0
         vittorie_partite = sconfitte_partite = eventi_vinti = 0
         ingressi_oro = ingressi_gemme = idx = 0
-        limite = num_eventi if num_eventi is not None else 10000
+        limite = num_eventi if num_eventi is not None else self.limite_run_simulate
 
         while idx < limite:
             if num_eventi is None and saldo_gemme < costo_gemme and oro_rimanente < costo_oro:
@@ -847,6 +897,7 @@ class EventManager:
         return {
             "storico": storico_sim,
             "num_eventi": idx,
+            "interrotta": num_eventi is None and idx >= limite,
             "oro_speso": oro_speso,
             "oro_rimanente": oro_rimanente,
             "ingressi_oro": ingressi_oro,
@@ -875,11 +926,12 @@ class EventManager:
         singolo["wr_eventi"] = round((singolo["eventi_vinti"] / singolo["num_eventi"]) * 100, 1) if singolo["num_eventi"] else 0.0
 
         somma_diff = somma_run = somma_pip = somma_gemme_rimaste = 0
-        somma_shop = somma_golden = 0
+        somma_shop = somma_golden = interrotte = 0
         buste_cicli = []
         for _ in range(cicli_media):
             c = self._esegui_singolo_ciclo(distribuzione, num_eventi, oro_iniziale, salva_storico=False)
             somma_diff += c["differenza_buste"]
+            interrotte += c["interrotta"]
             buste_cicli.append(c["tot_buste"])
             somma_run += c["num_eventi"]
             somma_pip += c["tot_pip"]
@@ -896,6 +948,7 @@ class EventManager:
         singolo["media_buste_shop"] = round(somma_shop / cicli_media) if cicli_media else 0
         singolo["media_golden_shop"] = round(somma_golden / cicli_media) if cicli_media else 0
         singolo["media_cicli"] = cicli_media
+        singolo["cicli_interrotti"] = interrotte
         singolo["media_diff_buste"] = round(somma_diff / cicli_media, 1)
         singolo["media_buste"] = round(somma_buste / cicli_media, 1)
         singolo["media_run"] = round(somma_run / cicli_media, 1)
@@ -970,10 +1023,15 @@ class EventManager:
 
     def analisi_convenienza(self):
         """Confronta le buste vinte negli eventi con quelle acquistabili nello shop.
-        Le Golden Pack dello shop contano come una busta ciascuna."""
+        Le Golden Pack dello shop contano come una busta ciascuna.
+        Con il filtro per mazzo il confronto comprende anche le gemme (vedi confronto_mazzo)."""
         buste_shop, golden_pack_shop = self.buste_shop(self.spesa_tot_oro)
         differenza_buste = self.tot_buste - buste_shop - golden_pack_shop
         ingressi_extra = self.calcola_eventi_in_gemme()
+        per_mazzo = self.filtro_mazzo is not None
+        if per_mazzo:
+            differenza_buste = self.confronto_mazzo(self.tot_buste, self.saldo_gemme, self.spesa_tot_oro)
+            ingressi_extra = 0  # le gemme sono già nella differenza
 
         if self.eventi_tot == 0:
             codice = "neutro"
@@ -989,6 +1047,7 @@ class EventManager:
             "buste_shop": buste_shop,
             "golden_pack_shop": golden_pack_shop,
             "differenza": differenza_buste,
+            "per_mazzo": per_mazzo,
             "ingressi_extra": ingressi_extra,
             "oro_per_busta": round(self.spesa_tot_oro / self.tot_buste) if self.tot_buste and self.spesa_tot_oro else None,
             "wildcard": self.stima_wildcard_ruota(self.tot_buste),

@@ -1,12 +1,30 @@
 # MTGA Standard Event BO1 — Economy Manager
 
-A lightweight, standalone Windows desktop app to track your **MTG Arena Standard Event BO1** economy and see whether you are actually beating the Store — no overlays, no accounts, no background bloat.
+> Fork of [Archer442/MTGEventManger](https://github.com/Archer442/MTGEventManger) with data-safety fixes, tests and a Linux build.
+
+A lightweight, standalone Windows and Linux desktop app to track your **MTG Arena Standard Event BO1** economy and see whether you are actually beating the Store — no overlays, no accounts, no background bloat.
 
 ![Main window](docs/screenshots/dashboard.png)
 
 ## Download
-1. Get the latest `MTGA Event Manager.exe` from the [Releases page](https://github.com/Archer442/MTGEventManger/releases/latest) and run it — no installation needed.
-2. **Windows may show "Windows protected your PC" the first time.** This happens because the `.exe` is not digitally signed (a certificate costs money every year, which doesn't make sense for a free fan project). Click **More info → Run anyway**. Each release links a VirusTotal scan, and the full source code is in this repository if you prefer to run it with Python.
+
+### Linux
+Download `MTGA-Event-Manager-linux-x86_64.tar.gz` from the [Releases page](https://github.com/Tdavide04/MTGEventManger/releases/latest), then:
+
+```bash
+tar xzf MTGA-Event-Manager-linux-x86_64.tar.gz
+./MTGA-Event-Manager
+```
+
+`Player.log` is looked for in Steam (Proton, including Flatpak, Snap and extra library folders), Wine, Lutris (`~/Games`) and Bottles. If MTG Arena is somewhere else, start the app with the folder that contains `Player.log`:
+
+```bash
+MTGA_LOG_DIR="/path/to/MTGA" ./MTGA-Event-Manager
+```
+
+### Windows
+1. Get the latest `MTGA-Event-Manager-windows.exe` from the [Releases page](https://github.com/Tdavide04/MTGEventManger/releases/latest) and run it — no installation needed.
+2. **Windows may show "Windows protected your PC" the first time.** This happens because the `.exe` is not digitally signed (a certificate costs money every year, which doesn't make sense for a free fan project). Click **More info → Run anyway**. The full source code is in this repository if you prefer to run it with Python.
 3. Enable **Detailed Logs** in MTG Arena (see below), so runs can be imported automatically.
 
 Your data is kept when you replace the `.exe` with a newer version. When a new version is published, the app shows an **Update available** button at the top (it only opens the download page; nothing is downloaded automatically).
@@ -18,7 +36,7 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
   - *including packs* — the same, counting each pack at its store price (200 gems), only to compare profitability.
 
   The Balance column shows one word: **Loss** (red, a loss even counting packs) · **Even** / **Packs value** (orange, break-even or positive only thanks to packs) · **Profit** (green, the gems alone pay the entry back) · **Max** (bright gold, 7 wins, with ★ next to the score). The exact numbers are in the **?**. Play-In Points have no store price and are never converted.
-- **Stats by deck:** The **Decks** button shows runs, match win rate, events won, packs and gems for each deck, so you can see which deck is actually worth bringing to the event.
+- **Stats by deck:** The **Decks** button shows runs, match win rate, events won, packs and gems for each deck. The comparison with the shop also counts gems (200 = 1 pack), so a deck played with gem entries does not look free.
 - **Gem balance across months:** Gems won in one month and spent in the next are tracked correctly.
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (every 10 packs the shop adds a Golden Pack, counted as one pack). Below the bars: what a pack really cost you in gold and a rough count of the wildcards guaranteed by the wildcard track (1 every 6 packs, mythic every 30).
 - **Deck filter:** next to the month menu, pick a deck to see its own win rate, gold spent, packs and runs. Gem balance and gem entries always stay account-wide.
@@ -43,41 +61,48 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 3. Restart MTG Arena.
 
 ## How the log import works
-- Only **completed** Standard Event BO1 runs (7 wins or 3 losses) are imported, each one only once.
+- Only **completed** Standard Event BO1 runs (7 wins or 3 losses) are imported, each one only once. Runs finished while the app was closed are recovered from the current and the previous session's log.
+- If a run can't be saved, the import is retried and a message is shown.
 - The entry currency is read from the payment MTGA records when you join (`EventPayEntry` → Gold or Gems), so runs paid with Gems are no longer logged as Gold.
 - After the first read, only the new part of `Player.log` is analysed, so the app stays responsive while you play.
 - If you delete an imported run, it will not be imported again.
 
 ## Known limitations
 - Only **Standard Event BO1** is tracked: BO3, other formats and other events are ignored.
-- The entry currency is read when you join the event. If the app was closed when you joined and MTGA has already replaced that log (it keeps only the current and the previous session), the currency can't be read: check the run and fix it with **Edit** if needed.
-- The rewards table is fixed in the code. If Wizards changes the prizes of the event, the numbers need an update.
+- The entry currency is read when you join the event. If the app was closed when you joined and MTGA has already replaced that log (it keeps only the current and the previous session), the currency can't be read: the run is marked with an orange **?** in the Entry column. Open it with **Edit** and save to confirm or fix it.
+- The rewards table is fixed in the code. If Wizards changes the prizes, a new table with its start date must be added to `tabelle_premi`; older runs keep the old prizes.
+- Upgrading from 2.3.0 or older: a run you typed in by hand because it had not been imported may be imported again once, if it is still in the previous session's log. Delete the duplicate.
 - The wildcard count only includes the wildcard track (1 every 6 packs opened, every 5th one mythic), not the wildcards you may find inside the packs.
 
 ## Your data
-Everything is stored locally in `Documents\MTGA_Event_Manager\dati`: one text file per month (`eventi_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional) plus the list of imported runs. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
+Everything is stored locally in `Documents\MTGA_Event_Manager\dati` (Linux: `~/.local/share/MTGA_Event_Manager/dati`): one text file per month (`eventi_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional and `?` after the currency meaning it was guessed) plus the list of imported runs. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
 
 ## Reporting a bug
-Open an [issue](https://github.com/Archer442/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.
+Open an [issue](https://github.com/Tdavide04/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.
 
 ## Run from source
-Requires Python 3.10+ on Windows (Tkinter is included with the standard installer). No extra packages are needed.
+Requires Python 3.10+ with Tkinter (included in the Windows installer; on Debian/Ubuntu: `sudo apt install python3-tk`). No extra packages are needed.
 
-```powershell
+```
 python MTGAEventApp.py
 ```
 
-## Build the .exe
+Tests:
+
+```
+python -m unittest discover -s tests
+```
+
+## Build the executable
 ```powershell
 pip install pyinstaller
 pyinstaller MTGAEventManager.spec
 ```
-The executable is created in `dist\MTGA Event Manager.exe`. Publish it as a file in a GitHub Release rather than committing it to the repository.
+The executable is created in `dist`, for the system you are building on.
 
 ## Publishing a new version (maintainers)
-1. Raise `VERSIONE` in `versione.py` (e.g. `2.2.0` → `2.3.0`), commit and push.
-2. Build the `.exe` as above.
-3. On GitHub: **Releases → Draft a new release**, create the tag `v2.3.0` (same number, with a leading `v`), write what changed and attach `dist\MTGA Event Manager.exe`. Publish it.
+1. Raise `VERSIONE` in `versione.py`, commit and push.
+2. Push a tag with the same number and a leading `v` (e.g. `v2.4.0`): GitHub Actions runs the tests, builds the Windows and Linux files and publishes the release.
 
 Users on an older version will see the **Update available** button the next time they open the app.
 

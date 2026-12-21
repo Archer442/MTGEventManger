@@ -47,7 +47,7 @@ class Tema:
 
 
 _scala = 1.0
-_famiglie = {"testo": "Segoe UI", "forte": "Segoe UI Semibold"}
+_famiglie = {"testo": "Segoe UI", "forte": "Segoe UI Semibold", "stile_forte": "normal"}
 
 
 def abilita_dpi():
@@ -62,6 +62,12 @@ def inizializza(root):
     global _scala
     _scala = max(1.0, root.winfo_fpixels("1i") / 96)
     disponibili = set(tkfont.families(root))
+    if "Segoe UI" not in disponibili:  # Linux: un solo carattere, in grassetto dove serve
+        predefinito = tkfont.nametofont("TkDefaultFont", root).actual("family")
+        famiglia = next((f for f in ("Inter", "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans") if f in disponibili),
+                        predefinito)
+        _famiglie.update(testo=famiglia, forte=famiglia, stile_forte="bold")
+        return
     for ruolo, candidati in {
         "testo": ("Segoe UI Variable Text", "Segoe UI"),
         "forte": ("Segoe UI Variable Text Semibold", "Segoe UI Variable Text Semibol", "Segoe UI Semibold"),
@@ -75,7 +81,9 @@ def px(valore):
 
 
 def font(dimensione, forte=False):
-    return (_famiglie["forte" if forte else "testo"], -px(dimensione))
+    if forte:
+        return _famiglie["forte"], -px(dimensione), _famiglie["stile_forte"]
+    return _famiglie["testo"], -px(dimensione)
 
 
 # =============================================================================
@@ -193,6 +201,14 @@ def esegui_in_background(widget, lavoro, al_termine, daemon=True):
 
     threading.Thread(target=corpo, daemon=daemon).start()
     widget.after(25, controlla)
+
+
+def collega_rotella(widget, scorri):
+    """Chiama scorri(scatti), positivi verso il basso. Su Linux la rotella arriva come tasti 4 e 5 del mouse."""
+    widget.bind("<MouseWheel>", lambda e: scorri(-e.delta / 120))
+    if widget.tk.call("tk", "windowingsystem") == "x11":
+        widget.bind("<Button-4>", lambda _e: scorri(-1))
+        widget.bind("<Button-5>", lambda _e: scorri(1))
 
 
 # =============================================================================
@@ -968,7 +984,7 @@ class Tabella(Tela):
         self._barra = Rettangolo(self, px(4), Tema.PISTA, Tema.SCHEDA, tag=("barra",))
 
         self.bind("<Configure>", self._su_ridimensiona)
-        self.bind("<MouseWheel>", lambda e: self._scorri(-e.delta / 120 * self.alt * 1.8))
+        collega_rotella(self, lambda scatti: self._scorri(scatti * self.alt * 1.8))
         try:
             self.bind("<TouchpadScroll>", self._su_touchpad)  # solo Tk 9
         except tk.TclError:
@@ -1458,9 +1474,11 @@ class Finestra(tk.Toplevel):
 class MenuTendina(Tela):
     """Menu a tendina custom con angoli arrotondati e popup coerente con Tema."""
 
+    _popup_a_destra = False  # True = il popup si allinea al lato destro del pulsante
+
     def __init__(self, parent, anim, opzioni, valore, command=None, sfondo=Tema.SFONDO,
                  larghezza=180, altezza=36, dim=13):
-        self._largo = px(larghezza)
+        self._largo = self._largo_popup = px(larghezza)
         self._alto = px(altezza)
         super().__init__(
             parent, anim, sfondo, width=self._largo, height=self._alto,
@@ -1519,11 +1537,14 @@ class MenuTendina(Tela):
             self.valore = valore
         elif not any(v == self.valore for v, _t in self.opzioni) and self.opzioni:
             self.valore = self.opzioni[0][0]
+        self._mostra_valore()
+
+    def _mostra_valore(self):
         self.itemconfigure(self._testo, text=self._etichetta_per(self.valore))
 
-    def imposta(self, valore):
-        self.valore = valore
-        self.itemconfigure(self._testo, text=self._etichetta_per(valore))
+    def _disegna_voce(self, tela, valore, testo, y, selezionata):
+        tela.create_text(px(8), y, text=testo, anchor="w", font=font(13, selezionata),
+                         fill=Tema.ORO if selezionata else Tema.TESTO)
 
     def _toggle_popup(self, _e=None):
         if self._aperto:
@@ -1541,8 +1562,15 @@ class MenuTendina(Tela):
 
         riga_h = px(34)
         pad = px(6)
-        w = self._largo
-        h = len(self.opzioni) * riga_h + 2 * pad
+        w = self._largo_popup
+        x = self.winfo_rootx() + (self._largo - w if self._popup_a_destra else 0)
+        y = self.winfo_rooty() + self._alto + px(4)
+        # Se le voci non stanno sotto il pulsante, il menu mostra quelle che ci stanno e scorre
+        spazio = self.winfo_screenheight() - y - px(50) - 2 * pad
+        n_vista = max(3, min(len(self.opzioni), spazio // riga_h))
+        n_vista = min(n_vista, len(self.opzioni))
+        massimo = len(self.opzioni) - n_vista
+        h = n_vista * riga_h + 2 * pad
 
         pop = tk.Toplevel(self)
         pop.withdraw()
@@ -1550,52 +1578,57 @@ class MenuTendina(Tela):
         pop.configure(bg=Tema.SFONDO)
         self._popup = pop
 
-        x = self.winfo_rootx()
-        y = self.winfo_rooty() + self._alto + px(4)
         pop.geometry(f"{w}x{h}+{x}+{y}")
 
-        tela = tk.Canvas(pop, bg=Tema.SFONDO, width=w, height=h, highlightthickness=0, bd=0)
-        tela.pack(fill=tk.BOTH, expand=True)
-        pannello = Rettangolo(tela, px(10), Tema.SCHEDA, Tema.SFONDO, Tema.BORDO)
-        pannello.posiziona(0, 0, w, h)
+        fondo = tk.Canvas(pop, bg=Tema.SFONDO, width=w, height=h, highlightthickness=0, bd=0)
+        fondo.pack(fill=tk.BOTH, expand=True)
+        Rettangolo(fondo, px(10), Tema.SCHEDA, Tema.SFONDO, Tema.BORDO).posiziona(0, 0, w, h)
+        tela = tk.Canvas(fondo, bg=Tema.SCHEDA, highlightthickness=0, bd=0,
+                         scrollregion=(0, 0, w - 2 * pad, len(self.opzioni) * riga_h), yscrollincrement=riga_h)
+        tela.place(x=pad, y=pad, width=w - 2 * pad, height=n_vista * riga_h)
 
-        righe_ui = []
-        for idx, (val, testo) in enumerate(self.opzioni):
-            ry = pad + idx * riga_h
-            sel = (val == self.valore)
-            bg_item = Rettangolo(tela, px(7), "#26304A" if sel else Tema.SCHEDA, Tema.SCHEDA)
-            bg_item.posiziona(pad, ry, w - 2 * pad, riga_h)
-            bg_item.mostra(sel)
-            lbl = tela.create_text(
-                px(14), ry + riga_h // 2, text=testo, anchor="w",
-                font=font(13, sel), fill=Tema.ORO if sel else Tema.TESTO
-            )
-            righe_ui.append((val, testo, bg_item, lbl, sel))
+        attuale = max(0, next((i for i, (v, _t) in enumerate(self.opzioni) if v == self.valore), 0))
+        stato = {"attiva": attuale, "prima": 0}
+        sfondi = []
+        for i, (val, testo) in enumerate(self.opzioni):
+            sfondi.append(Rettangolo(tela, px(7), Tema.SCHEDA, Tema.SCHEDA))
+            sfondi[i].posiziona(0, i * riga_h, w - 2 * pad, riga_h)
+            self._disegna_voce(tela, val, testo, i * riga_h + riga_h // 2, val == self.valore)
 
-        def su_movimento(e):
-            idx = (e.y - pad) // riga_h
-            for i, (_v, _t, bg_item, _lbl, sel) in enumerate(righe_ui):
-                if i == idx:
-                    bg_item.colora("#26304A" if sel else Tema.CONTROLLO)
-                    bg_item.mostra(True)
-                else:
-                    bg_item.colora("#26304A")
-                    bg_item.mostra(sel)
+        def attiva(i):
+            stato["attiva"] = i
+            for k, sfondo_voce in enumerate(sfondi):
+                selezionata = self.opzioni[k][0] == self.valore
+                sfondo_voce.colora("#26304A" if selezionata else Tema.CONTROLLO)
+                sfondo_voce.mostra(selezionata or k == i)
 
-        def su_click(e):
-            idx = (e.y - pad) // riga_h
-            if 0 <= idx < len(righe_ui):
-                val, testo, *_ = righe_ui[idx]
-                self.valore = val
-                self.itemconfigure(self._testo, text=testo)
-                self._chiudi_popup()
-                if self.command:
-                    self.command(val)
-            else:
-                self._chiudi_popup()
+        def scorri_a(prima):
+            stato["prima"] = max(0, min(massimo, prima))
+            tela.yview_moveto(stato["prima"] / len(self.opzioni))
 
-        tela.bind("<Motion>", su_movimento)
-        tela.bind("<Button-1>", su_click)
+        def sposta(verso):
+            i = max(0, min(len(self.opzioni) - 1, stato["attiva"] + verso))
+            attiva(i)
+            scorri_a(min(i, max(stato["prima"], i - n_vista + 1)))
+
+        def sotto(e):
+            return max(0, min(len(self.opzioni) - 1, stato["prima"] + e.y // riga_h))
+
+        def scegli(i):
+            self.valore = self.opzioni[i][0]
+            self._mostra_valore()
+            self._chiudi_popup()
+            if self.command:
+                self.command(self.valore)
+
+        attiva(attuale)
+        scorri_a(attuale - n_vista // 2)
+        collega_rotella(tela, lambda scatti: scorri_a(stato["prima"] + (1 if scatti > 0 else -1)))
+        pop.bind("<Up>", lambda _e: sposta(-1))
+        pop.bind("<Down>", lambda _e: sposta(1))
+        pop.bind("<Return>", lambda _e: scegli(stato["attiva"]))
+        tela.bind("<Motion>", lambda e: attiva(sotto(e)))
+        tela.bind("<Button-1>", lambda e: scegli(sotto(e)))
         pop.bind("<Escape>", lambda _e: self._chiudi_popup())
         pop.bind("<FocusOut>", lambda _e: self._chiudi_popup())
 
@@ -1660,130 +1693,24 @@ class BottoneIcona(Tela):
             self.command()
 
 
-class SelettoreLingua(Tela):
+class SelettoreLingua(MenuTendina):
     """Pulsante compatto con bandiera e menu a tendina per cambiare lingua."""
 
+    _popup_a_destra = True
+
     def __init__(self, parent, anim, lingua_corrente, command, sfondo=Tema.SFONDO):
-        self._largo, self._alto = px(56), px(36)
-        super().__init__(
-            parent, anim, sfondo, width=self._largo, height=self._alto,
-            cursor="hand2", takefocus=1
-        )
-        self.lingua = lingua_corrente
-        self.command = command
-        self._hover = 0.0
-        self._aperto = False
-        self._popup = None
-        self._chiuso_alle = 0.0
+        super().__init__(parent, anim, i18n.LINGUE, lingua_corrente, command, sfondo, larghezza=56)
+        self._largo_popup = px(124)
+        self.delete(self._testo)
+        self._mostra_valore()
 
-        self._rett = Rettangolo(self, px(10), Tema.CONTROLLO, sfondo, Tema.BORDO)
-        self._rett.posiziona(0, 0, self._largo, self._alto)
-        cx, cy = self._largo - px(12), self._alto // 2
-        self._freccia = self.create_polygon(
-            cx - px(3.5), cy - px(2), cx + px(3.5), cy - px(2), cx, cy + px(2.5),
-            fill=Tema.TESTO_2, outline=""
-        )
-        self._disegna_bandiera(self, self.lingua, px(11), (self._alto - px(14)) // 2, px(22), px(14))
-
-        self.bind("<Enter>", lambda _e: self._verso("_hover", 1.0, 140))
-        self.bind("<Leave>", lambda _e: self._verso("_hover", 0.0, 220))
-        self.bind("<Button-1>", self._toggle)
-
-    @staticmethod
-    def _disegna_bandiera(canvas, codice, x, y, w, h, tag="bandiera"):
+    def _mostra_valore(self):
         # L'immagine resta in memoria grazie alla cache di bandiera()
-        canvas.create_image(int(x), int(y), image=bandiera(codice, int(w), int(h)), anchor="nw", tags=tag)
+        self.delete("bandiera")
+        self.create_image(px(11), (self._alto - px(14)) // 2, image=bandiera(self.valore, px(22), px(14)),
+                          anchor="nw", tags="bandiera")
 
-    def _verso(self, campo, arrivo, durata):
-        partenza = getattr(self, campo)
-
-        def passo(t):
-            setattr(self, campo, partenza + (arrivo - partenza) * t)
-            self._colora()
-
-        self.anima(campo, durata, passo)
-
-    def _colora(self):
-        t = 1.0 if self._aperto else self._hover
-        self._rett.colora(mescola(Tema.CONTROLLO, Tema.CONTROLLO_HOVER, t),
-                          bordo=Tema.ORO if self._aperto else Tema.BORDO)
-        self.itemconfigure(self._freccia, fill=Tema.ORO if self._aperto else Tema.TESTO_2)
-
-    def _toggle(self, _e=None):
-        if self._aperto:
-            self._chiudi()
-        elif time.perf_counter() - self._chiuso_alle > 0.25:
-            self._apri()
-
-    def _apri(self):
-        self._aperto = True
-        self._colora()
-        opzioni = [("en", "English"), ("it", "Italiano")]
-        riga_h, pad, w = px(34), px(6), px(124)
-        h = len(opzioni) * riga_h + 2 * pad
-
-        pop = tk.Toplevel(self)
-        pop.withdraw()
-        pop.overrideredirect(True)
-        pop.configure(bg=Tema.SFONDO)
-        self._popup = pop
-
-        x = self.winfo_rootx() + self._largo - w
-        y = self.winfo_rooty() + self._alto + px(4)
-        pop.geometry(f"{w}x{h}+{x}+{y}")
-
-        tela = tk.Canvas(pop, bg=Tema.SFONDO, width=w, height=h, highlightthickness=0, bd=0)
-        tela.pack(fill=tk.BOTH, expand=True)
-        Rettangolo(tela, px(10), Tema.SCHEDA, Tema.SFONDO, Tema.BORDO).posiziona(0, 0, w, h)
-
-        righe = []
-        for idx, (codice, nome) in enumerate(opzioni):
-            ry = pad + idx * riga_h
-            sel = (codice == self.lingua)
-            bg = Rettangolo(tela, px(7), "#26304A" if sel else Tema.SCHEDA, Tema.SCHEDA)
-            bg.posiziona(pad, ry, w - 2 * pad, riga_h)
-            bg.mostra(sel)
-            self._disegna_bandiera(tela, codice, px(14), ry + (riga_h - px(12)) // 2, px(20), px(12), tag=f"b{idx}")
-            tela.create_text(px(42), ry + riga_h // 2, text=nome, anchor="w",
-                             font=font(13, sel), fill=Tema.ORO if sel else Tema.TESTO)
-            righe.append((codice, bg, sel))
-
-        def su_muovi(e):
-            idx = (e.y - pad) // riga_h
-            for i, (_c, bg, sel) in enumerate(righe):
-                bg.colora("#26304A" if sel else Tema.CONTROLLO)
-                bg.mostra(i == idx or sel)
-
-        def su_click(e):
-            idx = (e.y - pad) // riga_h
-            if 0 <= idx < len(righe):
-                nuovo = righe[idx][0]
-                self._chiudi()
-                if nuovo != self.lingua:
-                    self.lingua = nuovo
-                    self.delete("bandiera")
-                    self._disegna_bandiera(self, nuovo, px(11), (self._alto - px(14)) // 2, px(22), px(14))
-                    self.command(nuovo)
-            else:
-                self._chiudi()
-
-        tela.bind("<Motion>", su_muovi)
-        tela.bind("<Button-1>", su_click)
-        pop.bind("<Escape>", lambda _e: self._chiudi())
-        pop.bind("<FocusOut>", lambda _e: self._chiudi())
-        pop.deiconify()
-        pop.lift()
-        pop.focus_force()
-
-    def _chiudi(self):
-        if not self._aperto:
-            return
-        self._aperto = False
-        self._chiuso_alle = time.perf_counter()
-        self._colora()
-        if self._popup is not None:
-            try:
-                self._popup.destroy()
-            except tk.TclError:
-                pass
-            self._popup = None
+    def _disegna_voce(self, tela, valore, testo, y, selezionata):
+        tela.create_image(px(8), y, image=bandiera(valore, px(20), px(12)), anchor="w")
+        tela.create_text(px(36), y, text=testo, anchor="w", font=font(13, selezionata),
+                         fill=Tema.ORO if selezionata else Tema.TESTO)
