@@ -150,7 +150,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             command=self._change_deck, width=200
         )
         self.deck_menu.pack(side=tk.LEFT, padx=(px(10), 0))
-        ui.IconButton(top_bar, self.anim, "folder", self._open_data_folder).pack(side=tk.LEFT, padx=(px(10), 0))
+        ui.IconButton(top_bar, self.anim, "folder", self._open_events_folder).pack(side=tk.LEFT, padx=(px(10), 0))
 
         ui.LanguagePicker(
             top_bar, self.anim, i18n.language(), self._change_language
@@ -289,8 +289,8 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             self.manager.set_deck_filter(deck)
         self.refresh_ui(cascade=True)
 
-    def _open_data_folder(self):
-        self._open(EventManager.DATA_DIR)
+    def _open_events_folder(self):
+        self._open(EventManager.EVENTS_DIR)
 
     def _open(self, destination):
         try:

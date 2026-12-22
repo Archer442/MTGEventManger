@@ -19,16 +19,17 @@ class EventManager(StorageMixin, LogImportMixin):
 
     event_type = STANDARD_BO1
 
-    DATA_DIR = paths.DATA_DIR
-    IMPORTED_FILE = os.path.join(DATA_DIR, "imported_runs.txt")
-    METHODS_FILE = os.path.join(DATA_DIR, "entry_methods.json")
+    EVENTS_DIR = paths.EVENTS_DIR
+    IMPORTED_FILE = os.path.join(paths.APP_FILES_DIR, "imported_runs.txt")
+    METHODS_FILE = os.path.join(paths.APP_FILES_DIR, "entry_methods.json")
     MTGA_LOG_DIR = paths.MTGA_LOG_DIR
     MTGA_LOG_PATH = os.path.join(MTGA_LOG_DIR, "Player.log")
     PREVIOUS_LOG_PATH = os.path.join(MTGA_LOG_DIR, "Player-prev.log")
 
     def __init__(self):
-        """Set up the manager, create the data folder if missing and load the current month."""
-        os.makedirs(self.DATA_DIR, exist_ok=True)
+        """Set up the manager, create the folders if missing and load the current month."""
+        os.makedirs(self.EVENTS_DIR, exist_ok=True)
+        os.makedirs(os.path.dirname(self.IMPORTED_FILE), exist_ok=True)
         self.economy = Economy(self.event_type)
         self.simulator = Simulator(self.economy)
 

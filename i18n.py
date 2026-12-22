@@ -1,9 +1,9 @@
 import json
 import os
 
-from paths import DATA_DIR, write_file
+from paths import APP_FILES_DIR, write_file
 
-CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
+CONFIG_FILE = os.path.join(APP_FILES_DIR, "config.json")
 
 LANGUAGES = [
     ("en", "English"),
@@ -459,7 +459,7 @@ def load_language(config_file=CONFIG_FILE):
 
 def save_language(code):
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
+        os.makedirs(APP_FILES_DIR, exist_ok=True)
         write_file(CONFIG_FILE, json.dumps({"lang": code}))
     except Exception:
         pass

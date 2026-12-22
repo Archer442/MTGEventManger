@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from core.manager import EventManager
+import paths
 
 
 def set_windows_app_id():
@@ -30,8 +30,8 @@ def open_external(destination):
     subprocess.Popen(["xdg-open", destination], env=env, start_new_session=True)
 
 
-def lock_instance(folder=EventManager.DATA_DIR):
-    """Only one copy per data folder: two copies would import every run twice.
+def lock_instance(folder=paths.APP_FILES_DIR):
+    """Only one copy at a time: two copies would import every run twice.
     Return the locked file (to be kept open) or None if the app is already running."""
     os.makedirs(folder, exist_ok=True)
     f = open(os.path.join(folder, "app.lock"), "a")

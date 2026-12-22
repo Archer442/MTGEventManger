@@ -13,7 +13,7 @@ from windows.system import lock_instance, set_windows_app_id
 
 
 def prepare_data():
-    """Lock the data folder; the first time, copy there the data of the versions up to 2.4.
+    """Make sure only one copy is running; the first time, copy the data of the versions up to 2.4.
     Return (lock, None) or (None, message) if the app cannot start."""
     if migration.is_needed():
         i18n.use_saved_language(os.path.join(migration.OLD_DATA_DIR, "config.json"))

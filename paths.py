@@ -10,12 +10,12 @@ _HOME = os.path.expanduser("~")
 _LOG_IN_PROFILE = os.path.join("AppData", "LocalLow", "Wizards Of The Coast", "MTGA")
 
 
-def _data_dir():
+def _user_dir():
     if sys.platform == "win32":
         base = os.path.join(_HOME, "Documents")
     else:
         base = os.environ.get("XDG_DATA_HOME") or os.path.join(_HOME, ".local", "share")
-    return os.path.join(base, "MTGA_Event_Manager", "data")
+    return os.path.join(base, "MTGA_Event_Manager")
 
 
 def _steam_libraries(home):
@@ -49,7 +49,8 @@ def find_log_dir(home=_HOME):
     return os.path.join(home, ".steam/steam/steamapps/compatdata/2141910/pfx/drive_c/users/steamuser", _LOG_IN_PROFILE)
 
 
-DATA_DIR = _data_dir()
+EVENTS_DIR = os.path.join(_user_dir(), "events")        # the recorded runs: the folder the user sees
+APP_FILES_DIR = os.path.join(_user_dir(), "app_files")  # what only the app needs: settings, imported runs, lock
 # MTGA_LOG_DIR is for installations in unusual places
 MTGA_LOG_DIR = os.environ.get("MTGA_LOG_DIR") or (
     os.path.join(_HOME, _LOG_IN_PROFILE) if sys.platform == "win32" else find_log_dir())

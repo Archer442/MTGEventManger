@@ -40,13 +40,13 @@ class WithTempDirs(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        data, log = os.path.join(folder.name, "data"), os.path.join(folder.name, "log")
+        events, log = os.path.join(folder.name, "events"), os.path.join(folder.name, "log")
         os.makedirs(log)
         self.folder = folder.name
         self.log, self.previous_log = os.path.join(log, "Player.log"), os.path.join(log, "Player-prev.log")
         patches = mock.patch.multiple(
-            EventManager, DATA_DIR=data, IMPORTED_FILE=os.path.join(data, "imported_runs.txt"),
-            METHODS_FILE=os.path.join(data, "entry_methods.json"), MTGA_LOG_PATH=self.log,
+            EventManager, EVENTS_DIR=events, IMPORTED_FILE=os.path.join(folder.name, "app_files", "imported_runs.txt"),
+            METHODS_FILE=os.path.join(folder.name, "app_files", "entry_methods.json"), MTGA_LOG_PATH=self.log,
             PREVIOUS_LOG_PATH=self.previous_log)
         patches.start()
         self.addCleanup(patches.stop)
@@ -172,7 +172,9 @@ class TestStorage(WithTempDirs):
 class TestMigration(WithTempDirs):
     def setUp(self):
         super().setUp()
-        self.old, self.new = os.path.join(self.folder, "dati"), os.path.join(self.folder, "copied")
+        self.old = os.path.join(self.folder, "dati")
+        self.new = os.path.join(self.folder, "copied", "events")
+        self.app_files = os.path.join(self.folder, "copied", "app_files")
         os.makedirs(self.old)
         self.files = {"eventi_2026_11.txt": "10/11/2026;3;3;oro?;Red\n", "eventi_2026_12.txt": "10/12/2026;7;0;gemme\n",
                       "log_importati.txt": "a\nb\n", "metodi_ingresso.json": "{}", "config.json": '{"lang": "it"}',
@@ -189,9 +191,10 @@ class TestMigration(WithTempDirs):
 
     def test_copies_with_new_names_and_keeps_the_old_folder(self):
         self.assertTrue(migration.is_needed(self.old, self.new))
-        migration.copy_old_data(self.old, self.new)
+        migration.copy_old_data(self.old, self.new, self.app_files)
         self.assertEqual(self.content(self.new), {
-            "events_2026_11.txt": self.files["eventi_2026_11.txt"], "events_2026_12.txt": self.files["eventi_2026_12.txt"],
+            "events_2026_11.txt": self.files["eventi_2026_11.txt"], "events_2026_12.txt": self.files["eventi_2026_12.txt"]})
+        self.assertEqual(self.content(self.app_files), {
             "imported_runs.txt": "a\nb\n", "entry_methods.json": "{}", "config.json": '{"lang": "it"}'})
         self.assertEqual(self.content(self.old), self.files)
         self.assertFalse(migration.is_needed(self.old, self.new))
@@ -199,11 +202,18 @@ class TestMigration(WithTempDirs):
     def test_interrupted_copy_starts_again(self):
         with mock.patch("core.migration.shutil.copy2", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
-                migration.copy_old_data(self.old, self.new)
+                migration.copy_old_data(self.old, self.new, self.app_files)
         self.assertTrue(migration.is_needed(self.old, self.new))
         self.assertEqual(self.content(self.old), self.files)
-        migration.copy_old_data(self.old, self.new)
-        self.assertEqual(len(os.listdir(self.new)), 5)
+        migration.copy_old_data(self.old, self.new, self.app_files)
+        self.assertEqual((len(os.listdir(self.new)), len(os.listdir(self.app_files))), (2, 3))
+
+    def test_files_already_renamed(self):
+        for old_name, name in (("eventi_2026_12.txt", "events_2026_12.txt"), ("log_importati.txt", "imported_runs.txt")):
+            os.rename(os.path.join(self.old, old_name), os.path.join(self.old, name))
+        migration.copy_old_data(self.old, self.new, self.app_files)
+        self.assertEqual(sorted(os.listdir(self.new)), ["events_2026_11.txt", "events_2026_12.txt"])
+        self.assertIn("imported_runs.txt", os.listdir(self.app_files))
 
     def test_new_installation_copies_nothing(self):
         self.assertFalse(migration.is_needed(os.path.join(self.folder, "missing"), self.new))
