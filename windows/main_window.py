@@ -179,11 +179,12 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             ("packs", "packs", t("res_packs"), Theme.PACK),
             ("pip", "pip", t("res_pip"), Theme.PIP),
         ))
-        # Gems spent or bought outside events
         gems_tile = self.resources["gems"]
+        ui.add_tooltip(gems_tile, self._gems_hint)
+        # Gems spent or bought outside events
         gems_button = ui.Button(
             gems_tile, self.anim, "±", self._open_gem_window, background=Theme.CARD, height=28, size=14, margin=9)
-        gems_button.place(relx=1.0, x=-px(10), rely=0.5, anchor="e")
+        gems_button.place(relx=1.0, x=-px(10), y=px(10), anchor="ne")  # above the title, which can be long
         ui.add_tooltip(gems_button, t("hint_gems"))
 
         # --- Analysis ---
@@ -243,6 +244,12 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         )
         self.table.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=(0, px(10)))
         self.toast = ui.Toast(history_card, self.anim)
+
+    def _gems_hint(self):
+        """The number is not the balance of the MTGA account: say what it means."""
+        if self.gem_balance < 0:
+            return t("hint_event_gems_negative", n=self._num(self.gem_balance))
+        return t("hint_event_gems")
 
     def _create_tiles(self, strip, definitions):
         tiles = {}

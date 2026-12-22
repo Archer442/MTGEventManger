@@ -51,9 +51,10 @@ class Tooltip:
 
 
 def add_tooltip(widget, text):
-    """Explain a whole widget, for example a button with only a symbol."""
+    """Explain a whole widget, for example a button with only a symbol.
+    text can be a function, for the explanations that change."""
     tooltip = Tooltip(widget)
     widget.bind("<Enter>", lambda _e: tooltip.schedule(
-        text, widget.winfo_width() // 2, widget.winfo_height() + px(6)), add="+")
+        text() if callable(text) else text, widget.winfo_width() // 2, widget.winfo_height() + px(6)), add="+")
     for event in ("<Leave>", "<ButtonPress>"):
         widget.bind(event, lambda _e: tooltip.hide(), add="+")
