@@ -319,8 +319,8 @@ class LogImportMixin:
         try:
             stat = os.stat(path)
             # MTGA recreates Player.log at every start: in that case, read again from the beginning.
-            # Outside Windows st_ctime changes at every write, so there the inode is checked instead.
-            file_id = stat.st_ctime if os.name == "nt" else stat.st_ino
+            # The creation time does not tell: Windows gives the new file the one of the old file.
+            file_id = stat.st_ino
             if stat.st_size < (self._log_offset or 0) or file_id != self._log_file_id:
                 self._log_offset = None
             full_read = not only_new or self._log_offset is None
@@ -362,12 +362,15 @@ class LogImportMixin:
                 "message": f"Imported {len(newly_imported)} new run(s) from the MTGA log!"
             }
 
-        detailed_enabled = (
-            "CourseId" in content
-            or "UnityCrossThreadLogger" in content
-            or re.search(r"(?i)detailed logs:\s*enabled", content) is not None
-        )
-        if full_read and not detailed_enabled and not only_new:
+        # MTGA writes the state of the option at every start. With the option off some courses are listed
+        # anyway, so the rest of the log is a hint only when that line is missing.
+        option_states = re.findall(r"(?i)detailed logs:\s*(enabled|disabled)", content)
+        if option_states:
+            detailed_logs_off = option_states[-1].lower() == "disabled"
+        else:
+            detailed_logs_off = full_read and not only_new and not (
+                "CourseId" in content or "UnityCrossThreadLogger" in content)
+        if detailed_logs_off:
             return {
                 "status": "logs_disabled",
                 "imported": 0,

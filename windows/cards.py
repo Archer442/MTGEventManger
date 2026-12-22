@@ -46,7 +46,7 @@ class WinrateCard(ui.Card):
         def step(t_anim):
             v = group["value"] = initial + (value - initial) * t_anim
             group["ring"].draw(v / 100, color)
-            self.itemconfigure(group["pct"], text="–" if empty else f"{v:.1f}%", fill=color)
+            self.itemconfigure(group["pct"], text="–" if empty else FormattingMixin._pct(v), fill=color)
 
         self.animate(group["pct"], 750, step, ease=ui.ease_out_quint)
 

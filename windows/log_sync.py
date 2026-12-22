@@ -49,6 +49,8 @@ class LogSyncMixin:
         if error and error != self._last_log_error:  # the check runs every 5 s: one notice per error is enough
             self.toast.show(t("toast_log_error", error=self._shorten(error, 80)), Theme.RED)
         self._last_log_error = error
+        if result["status"] == "logs_disabled":
+            self.toast.show(t("toast_logs_disabled"), Theme.ORANGE, duration=12000)
         if result["imported"] > 0:
             self._notify_imported(result)
 

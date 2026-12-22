@@ -1,5 +1,6 @@
 """Animations, background work and mouse wheel."""
 import ctypes
+import gc
 import queue
 import sys
 import threading
@@ -83,6 +84,21 @@ class Animator:
             self._queued = True
             spent = (time.perf_counter() - tick_start) * 1000
             self.root.after(max(1, int(15 - spent)), self._tick)
+
+
+def collect_garbage_in_ui_thread(root):
+    """Delete the closed windows only from the UI thread.
+
+    Python can do it from any thread, but tkinter then waits for the UI: if that thread holds the
+    data lock and the UI is waiting for it, the app freezes for good.
+    """
+    gc.disable()
+
+    def collect():
+        gc.collect()
+        root.after(10_000, collect)
+
+    root.after(10_000, collect)
 
 
 def run_in_background(widget, work, on_done, daemon=True):

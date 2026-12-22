@@ -41,6 +41,12 @@ class FormattingMixin:
         text = f"{x:.1f}".rstrip("0").rstrip(".")
         return text if i18n.language() == "en" else text.replace(".", ",")
 
+    @staticmethod
+    def _pct(x):
+        """Percentage with exactly one decimal, for the figures in a column or in a ring (56.0% / 56,0%)."""
+        text = f"{x:.1f}%"
+        return text if i18n.language() == "en" else text.replace(".", ",")
+
     @classmethod
     def _wr(cls, x):
         return f"{cls._dec(x)}%"

@@ -1,7 +1,5 @@
 # MTGA Event Manager
 
-> **Work in progress.** The current stable release is **v2.2.0** (Windows only). The code here is ahead of it: the Linux build and the features marked "from v2.3.0" will come with the next release, together with support for more event types.
-
 A lightweight, standalone Windows and Linux desktop app to track your **MTG Arena best-of-one events** (Standard, Historic and Pioneer) and see whether you are actually beating the Store — no overlays, no accounts, no background bloat.
 
 ![Main window](docs/screenshots/dashboard.png)
@@ -9,7 +7,7 @@ A lightweight, standalone Windows and Linux desktop app to track your **MTG Aren
 ## Download
 
 ### Linux
-Available from the next release; until then you can [run it from source](#run-from-source). Download `MTGA-Event-Manager-linux-x86_64.tar.gz` from the [Releases page](https://github.com/Archer442/MTGEventManger/releases/latest), then:
+Download `MTGA-Event-Manager-linux-x86_64.tar.gz` from the [Releases page](https://github.com/Archer442/MTGEventManger/releases/latest), then:
 
 ```bash
 tar xzf MTGA-Event-Manager-linux-x86_64.tar.gz
@@ -43,8 +41,8 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (every 10 packs the shop adds a Golden Pack, counted as one pack). Below the bars: what a pack really cost you in gold and a rough count of the wildcards guaranteed by the wildcard track (1 every 6 packs, mythic every 30).
 - **Deck filter:** next to the month menu, pick a deck to see its own win rate, gold spent, packs and runs. Event gems and gem entries always stay account-wide.
 - **Data folder button:** the small folder button next to the menus opens the folder with your recorded runs, one file per month.
-- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and shows in big the packs you'll get on average over 500 simulations, with the difference against the shop next to it and the likely range below (10th–90th percentile), together with the average rare and mythic wildcards from the wildcard track (wildcards: from v2.3.0). Underneath you see how the single simulation in the table went and how its runs were paid. The **?** explains every number, including the match win rate from which events beat the shop (54% with the current rewards, Golden Packs included).
-- **Packs by win rate** (from v2.3.0)**:** a table in the simulator shows, for every match win rate from 48% to 66%, the average packs you get for 10,000 gold compared to the shop, and from which win rate the gems you win pay for every next run.
+- **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and shows in big the packs you'll get on average over 500 simulations, with the difference against the shop next to it and the likely range below (10th–90th percentile), together with the average rare and mythic wildcards from the wildcard track. Underneath you see how the single simulation in the table went and how its runs were paid. The **?** explains every number, including the match win rate from which events beat the shop (54% with the current rewards, Golden Packs included).
+- **Packs by win rate:** a table in the simulator shows, for every match win rate from 48% to 66%, the average packs you get for 10,000 gold compared to the shop, and from which win rate the gems you win pay for every next run.
 - **Monthly & Lifetime views:** Track performance across every recorded month.
 - **English / Italian UI:** Switch languages from the flag menu in the top-right corner.
 
@@ -75,6 +73,8 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 - The entry currency is read when you join the event. If the app was closed when you joined and MTGA has already replaced that log (it keeps only the current and the previous session), the currency can't be read: the run is marked with an orange **?** in the Entry column. Open it with **Edit** and save to confirm or fix it.
 - The rewards table is fixed in the code. If Wizards changes the prizes, a new table with its start date must be added to `reward_tables` in `core/event_types.py`; older runs keep the old prizes.
 - Upgrading from 2.3.0 or older: a run you typed in by hand because it had not been imported may be imported again once, if it is still in the previous session's log. Delete the duplicate.
+- The rewards are the ones in force since 28 April 2022: older runs are counted with them too.
+- A Golden Pack is counted as one pack, although it holds more rares, and the shop gives it only with packs of sets legal in Standard or Alchemy. For Historic and Pioneer the comparison assumes you would buy those.
 - The wildcard count only includes the wildcard track (1 every 6 packs opened, every 5th one mythic), not the wildcards you may find inside the packs.
 
 ## Your data
@@ -110,8 +110,8 @@ pyinstaller MTGAEventManager.spec
 The executable is created in `dist`, for the system you are building on.
 
 ## Publishing a new version (maintainers)
-1. Raise `VERSION` in `version.py` and merge it into `main`.
-2. Push a tag with the same number and a leading `v` (e.g. `v2.4.0`): GitHub Actions runs the tests, builds the Windows and Linux files and publishes the release.
+1. Raise `VERSION` in `version.py`, describe the version in `CHANGELOG.md` (it becomes the text of the release) and merge into `main`.
+2. Push a tag with the same number and a leading `v` (e.g. `v2.5.0`): GitHub Actions runs the tests, builds the Windows and Linux files, starts them and publishes the release. If the tag and `VERSION` are different, nothing is published.
 
 Users on an older version will see a strip with a **Download** button the next time they open the app.
 

@@ -4,6 +4,8 @@ import os
 import re
 import sys
 import tempfile
+import threading
+import tkinter as tk
 import unittest
 from dataclasses import replace
 from datetime import datetime
@@ -16,11 +18,16 @@ import error_log
 import i18n
 import paths
 import settings
+import ui
+import version
 from core import migration
 from core.economy import Economy
 from core.event_types import STANDARD_BO1, event_type_from_log
 from core.manager import EventManager
 from core.simulator import Simulator
+from windows.formatting import FormattingMixin
+from windows.log_sync import LogSyncMixin
+from windows.main_window import MTGAEventApp
 
 
 def course(uid, wins, losses, event_name="Constructed_Event_2026", **extra):
@@ -110,7 +117,49 @@ class TestSource(unittest.TestCase):
                         compile(f.read(), path, "exec")
 
 
+    def test_changelog_describes_this_version(self):
+        """The release notes are taken from there."""
+        with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), rf"(?m)^## {re.escape(version.VERSION)} ")
+
+
 class TestLog(WithTempDirs):
+    def test_detailed_logs_turned_off(self):
+        """MTGA lists the courses even with the option off, but not the runs: its own line is what counts."""
+        courses = log_time("20/12/2026") + course("a", 1, 0, "Play")
+        self.write("DETAILED LOGS: DISABLED\n" + courses)
+        self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["status"], "logs_disabled")
+        self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["status"], "nothing_new")  # told only once
+        self.assertEqual(self.m.sync_from_mtga_log()["status"], "logs_disabled")
+        self.write("DETAILED LOGS: ENABLED\n" + courses)
+        self.assertEqual(self.m.sync_from_mtga_log()["status"], "nothing_new")
+
+    def test_detailed_logs_line_written_after_the_first_read(self):
+        self.write("Mono path\n")
+        self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["status"], "nothing_new")
+        self.write("DETAILED LOGS: DISABLED\n", mode="a")
+        self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["status"], "logs_disabled")
+
+    def test_automatic_import_warns_about_detailed_logs(self):
+        window = mock.Mock(spec=["toast", "_last_log_error"])
+        LogSyncMixin._auto_log_done(window, {"status": "logs_disabled", "imported": 0, "message": ""})
+        self.assertEqual(window.toast.show.call_args.args[0], i18n.t("toast_logs_disabled"))
+
+    def test_new_session_longer_than_the_part_already_read(self):
+        """Windows gives the recreated Player.log the creation time of the old one."""
+        real_stat = os.stat
+
+        def same_creation_time(path):
+            stat = real_stat(path)
+            return mock.Mock(st_size=stat.st_size, st_ino=stat.st_ino, st_ctime=1.0)
+
+        self.write(log_time("20/12/2026") + "x" * 2000 + "\n")
+        with mock.patch("core.log_import.os.stat", same_creation_time), mock.patch("core.log_import.os.name", "nt"):
+            self.m.sync_from_mtga_log(only_new=True)
+            os.rename(self.log, self.previous_log)
+            self.write(log_time("20/12/2026") + course("a", 5, 3) + "y\n" * 3000)
+            self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["imported"], 1)
+
     def test_imports_only_once(self):
         self.write(log_time("20/12/2026") + payment("a", gems=True)
                     + course("a", 5, 3, CourseDeckSummary={"Name": "Mono; Red"}))
@@ -330,6 +379,20 @@ class TestEventTypes(WithTempDirs):
             self.assertEqual(settings.load(), {"lang": "it", "event": "historic_bo1"})
 
 
+    def test_unreadable_settings_are_not_overwritten(self):
+        settings.save(lang="it", auto_log=False)
+        real_open = open
+
+        def in_use(file, mode="r", *args, **kwargs):
+            if file == settings.CONFIG_FILE and mode == "r":
+                raise PermissionError("in use")
+            return real_open(file, mode, *args, **kwargs)
+
+        with mock.patch("builtins.open", in_use):
+            settings.save(event="pioneer_bo1")
+        self.assertEqual(settings.load(), {"lang": "it", "auto_log": False})
+
+
 class TestMigration(WithTempDirs):
     def setUp(self):
         super().setUp()
@@ -431,6 +494,61 @@ class TestMath(unittest.TestCase):
         self.assertEqual(self.sim.simulate_events(50, starting_gold=10000, average_cycles=20)["interrupted_cycles"], 0)
         self.assertEqual(self.sim.simulate_events(100, starting_gold=2500, average_cycles=3)["interrupted_cycles"], 3)
         self.assertEqual(self.sim.simulate_events(100, num_events=10, average_cycles=3)["interrupted_cycles"], 0)
+
+
+class TestInterface(WithTempDirs):
+    def test_only_the_ui_thread_collects_garbage(self):
+        """Closed windows deleted by the import thread, while it holds the data lock, froze the app."""
+        import gc
+        self.addCleanup(gc.enable)
+        deleted_by = []
+
+        class ClosedWindow:
+            def __init__(self):
+                self.itself = self
+
+            def __del__(self):
+                deleted_by.append(threading.current_thread())
+
+        root = mock.Mock()
+        ui.collect_garbage_in_ui_thread(root)
+        ClosedWindow()
+        worker = threading.Thread(target=lambda: [[] for _ in range(100_000)] and None)
+        worker.start()
+        worker.join()
+        self.assertEqual(deleted_by, [])
+        root.after.call_args.args[1]()  # the timer of the UI
+        self.assertEqual(deleted_by, [threading.main_thread()])
+
+    def test_percentages_follow_the_language(self):
+        for language, text in (("en", "87.5%"), ("it", "87,5%")):
+            with mock.patch("i18n._current_language", language):
+                self.assertEqual(FormattingMixin._pct(87.5), text)
+
+    def test_every_window_opens(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        errors = []
+        with mock.patch("error_log.record", lambda error, where: errors.append((where, error))):
+            app = MTGAEventApp(root)
+            app.anim.reduced = True
+            self.addCleanup(root.destroy)
+            app.manager.add_event(5, 3, "gemme", deck="Red")
+            app.refresh_ui()
+            for open_window in (
+                    app._open_event_dialog, lambda: app._open_event_dialog(app.events[0]), app._open_gem_window,
+                    app._open_deck_summary, app._open_simulation_dialog, lambda: app._explain_event(app.events[0]),
+                    *(lambda wr=wr: app._open_winrate_table(root, wr)
+                      for wr in (None, 55.5, float("nan"), float("inf")))):
+                open_window()
+                root.update()
+                window = root.winfo_children()[-1]
+                self.assertIsInstance(window, ui.Window)
+                window.close()
+                root.update()
+        self.assertEqual(errors, [])
 
 
 class TestTextsAndPaths(WithTempDirs):

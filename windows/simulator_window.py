@@ -14,7 +14,7 @@ class SimulatorWindowMixin:
         gold = 10000
         rows, shop, self_sustaining = self.manager.simulator.winrate_table(gold=gold)
         threshold = self.manager.simulator.breakeven_winrate()
-        user_wr = round(current_wr) if current_wr is not None else None
+        user_wr = round(current_wr) if current_wr is not None and 0 <= current_wr <= 100 else None
 
         window = ui.Window(parent, self.anim, t("wr_table_title"), background=Theme.CARD)
         window.resizable(False, False)

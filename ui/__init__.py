@@ -1,5 +1,6 @@
 """Animated UI components for Tkinter, with no external dependencies."""
-from ui.animation import Animator, bind_wheel, ease_out_cubic, ease_out_quint, linear, run_in_background
+from ui.animation import (
+    Animator, bind_wheel, collect_garbage_in_ui_thread, ease_out_cubic, ease_out_quint, linear, run_in_background)
 from ui.controls import BaseCanvas, Button, Card, IconButton, SegmentedControl, StatTile, Switch, TextField, format_number
 from ui.drawing import Ring, RoundedRect, flag
 from ui.dropdown import Dropdown, LanguagePicker, TitleDropdown

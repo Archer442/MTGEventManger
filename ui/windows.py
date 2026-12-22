@@ -25,7 +25,7 @@ class Toast(BaseCanvas):
             self.after_cancel(self._timer)
             self._timer = None
 
-    def show(self, text, color=Theme.GREEN):
+    def show(self, text, color=Theme.GREEN, duration=3000):
         self.itemconfigure(self._text, text=text)
         x1, _y1, x2, _y2 = self.bbox(self._text)
         w = x2 - x1 + px(54)
@@ -37,7 +37,7 @@ class Toast(BaseCanvas):
         self._move(-px(16), 340)
         if self._timer:
             self.after_cancel(self._timer)
-        self._timer = self.after(3000, lambda: self._move(px(60), 260))
+        self._timer = self.after(duration, lambda: self._move(px(60), 260))
 
     def _move(self, target, duration):
         initial = self._pos

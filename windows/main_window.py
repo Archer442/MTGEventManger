@@ -31,6 +31,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         self.root = root
         root.report_callback_exception = self._callback_error
         ui.initialize(root)
+        ui.collect_garbage_in_ui_thread(root)
         self.anim = ui.Animator(root)
         self._available_update = None  # (version, url) if there is a newer release on GitHub
         self.root.configure(bg=Theme.BACKGROUND)
