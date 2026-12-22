@@ -215,6 +215,11 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         ui.Switch(
             bar, self.anim, t("auto_log"), self.auto_log_on, self._set_auto_log
         ).pack(side=tk.RIGHT, padx=px(16))
+        # Applies to the event being shown: each one has its own choice
+        self.aside_switch = ui.Switch(
+            bar, self.anim, t("auto_aside"), self.manager.event_type.key in self.manager.events_kept_aside(),
+            self._set_auto_aside)
+        self.aside_switch.pack(side=tk.RIGHT)
 
         self.row_actions = tk.Frame(bar, bg=Theme.CARD)
         self.edit_btn = ui.Button(
@@ -273,8 +278,17 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             self.manager.set_event_type(key)
         settings.save(event=key)
         self.event_menu.set_items(self.event_menu.options, key)
+        self.aside_switch.set_on(key in self.manager.events_kept_aside())
         self.root.title(self._title())
         self.refresh_ui(cascade=True)
+
+    def _set_auto_aside(self, enabled):
+        """Choose whether the next runs of the event being shown start with their gems set aside."""
+        event = self.manager.event_type.key
+        with DATA_LOCK:  # the log import reads this choice for every run it saves
+            others = [k for k in self.manager.events_kept_aside() if k != event]
+            settings.save(aside_events=others + [event] if enabled else others)
+        self.toast.show(t("toast_auto_aside" if enabled else "toast_no_auto_aside", event=self._event_name()), Theme.GEM)
 
     def _change_view(self, view):
         with DATA_LOCK:
@@ -396,7 +410,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         if index is None:
             self.row_actions.pack_forget()
         elif not self.row_actions.winfo_manager():
-            self.row_actions.pack(side=tk.RIGHT)
+            self.row_actions.pack(side=tk.RIGHT, padx=(0, px(16)))
             self.edit_btn.fade_in()
             self.delete_btn.fade_in()
 

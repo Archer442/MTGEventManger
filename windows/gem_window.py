@@ -1,7 +1,6 @@
 """Gems spent or received outside the events, entered by hand."""
 import tkinter as tk
 
-import settings
 import ui
 from i18n import t
 from ui import Theme, font, px
@@ -26,19 +25,6 @@ class GemWindowMixin:
             body, text=t("gems_note"), bg=Theme.CARD, fg=Theme.TEXT_3, font=font(12), padx=0,
             justify="left", wraplength=px(480)
         ).pack(anchor="w", pady=(px(4), px(14)))
-
-        # --- Gems of the next runs ---
-        event = self.manager.event_type.key
-
-        def keep_aside(enabled):
-            with DATA_LOCK:  # the log import reads this choice for every run it saves
-                others = [k for k in self.manager.events_kept_aside() if k != event]
-                settings.save(aside_events=others + [event] if enabled else others)
-
-        ui.Switch(
-            body, self.anim, t("gems_auto_aside", event=self._event_name()),
-            event in self.manager.events_kept_aside(), keep_aside
-        ).pack(anchor="w", pady=(0, px(14)))
 
         # --- New movement ---
         direction_sel = ui.SegmentedControl(
