@@ -156,6 +156,9 @@ class Table(BaseCanvas):
         self._scroll_to(self._target_y + delta)
         return "break"
 
+    def set_empty_text(self, text):
+        self.itemconfigure(self._empty, text=text)
+
     def _scroll_to(self, y, immediate=False):
         self._tooltip.hide()
         self._target_y = self._clamp(y)

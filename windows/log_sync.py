@@ -1,6 +1,8 @@
 """Import from the MTGA log, automatic and manual."""
 import threading
 
+import error_log
+import settings
 import ui
 from core.manager import EventManager
 from i18n import t
@@ -27,6 +29,7 @@ class LogSyncMixin:
 
     def _set_auto_log(self, enabled):
         self.auto_log_on = enabled
+        settings.save(auto_log=enabled)
         if self._log_timer:
             self.root.after_cancel(self._log_timer)
             self._log_timer = None
@@ -95,6 +98,7 @@ class LogSyncMixin:
         def finished(result, error):
             self._reading_log = False
             if error is not None:
+                error_log.record(error, "the log import")
                 result = {"status": "error", "imported": 0, "message": str(error)}
             # Even after an error: some runs may have been saved before it happened
             if result["imported"] > 0 or error is not None:

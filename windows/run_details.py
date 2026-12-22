@@ -108,7 +108,7 @@ class RunDetailsMixin:
         if b["pip"]:
             entry(t("ex_pip_label"), t("ex_value_pip", n=b["pip"]), Theme.PIP)
         else:
-            entry(t("ex_pip_label"), t("ex_none"), Theme.TEXT_3)
+            entry(t("ex_pip_label"), t("ex_none_pip"), Theme.TEXT_3)
 
         section(t("ex_balance"))
         recovered = round(b["gems"] / b["cost_eq"] * 100)

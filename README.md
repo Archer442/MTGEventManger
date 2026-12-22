@@ -27,7 +27,7 @@ MTGA_LOG_DIR="/path/to/MTGA" ./MTGA-Event-Manager
 2. **Windows may show "Windows protected your PC" the first time.** This happens because the `.exe` is not digitally signed (a certificate costs money every year, which doesn't make sense for a free fan project). Click **More info → Run anyway**. The full source code is in this repository if you prefer to run it with Python.
 3. Enable **Detailed Logs** in MTG Arena (see below), so runs can be imported automatically.
 
-Your data is kept when you replace the `.exe` with a newer version. When a new version is published, the app shows an **Update available** button at the top (it only opens the download page; nothing is downloaded automatically).
+Your data is kept when you replace the `.exe` with a newer version. When a new version is published, the app shows a strip with a **Download** button at the top (it only opens the download page; nothing is downloaded automatically).
 
 ## Features
 - **Standard, Historic and Pioneer events:** pick the event from the title at the top; win rate, runs and decks are shown for that event only. Runs of all three are imported, whichever one you are looking at.
@@ -42,7 +42,7 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 - **Gems set aside:** tick the box next to the gems of a run to keep them out of the event gems, for example to save them for the Mastery Pass. The entry fee still counts, because you really spent it. The switch above the run history does it for all the next runs of the event you are looking at.
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (every 10 packs the shop adds a Golden Pack, counted as one pack). Below the bars: what a pack really cost you in gold and a rough count of the wildcards guaranteed by the wildcard track (1 every 6 packs, mythic every 30).
 - **Deck filter:** next to the month menu, pick a deck to see its own win rate, gold spent, packs and runs. Event gems and gem entries always stay account-wide.
-- **Data folder button:** the small folder button next to the menus opens the folder with your monthly files and settings.
+- **Data folder button:** the small folder button next to the menus opens the folder with your recorded runs, one file per month.
 - **Monte Carlo Simulator:** Simulates runs with automatic gem reinvestment and shows in big the packs you'll get on average over 500 simulations, with the difference against the shop next to it and the likely range below (10th–90th percentile), together with the average rare and mythic wildcards from the wildcard track (wildcards: from v2.3.0). Underneath you see how the single simulation in the table went and how its runs were paid. The **?** explains every number, including the match win rate from which events beat the shop (54% with the current rewards, Golden Packs included).
 - **Packs by win rate** (from v2.3.0)**:** a table in the simulator shows, for every match win rate from 48% to 66%, the average packs you get for 10,000 gold compared to the shop, and from which win rate the gems you win pay for every next run.
 - **Monthly & Lifetime views:** Track performance across every recorded month.
@@ -78,10 +78,10 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 - The wildcard count only includes the wildcard track (1 every 6 packs opened, every 5th one mythic), not the wildcards you may find inside the packs.
 
 ## Your data
-Everything is stored locally in `Documents\MTGA_Event_Manager` (Linux: `~/.local/share/MTGA_Event_Manager`). The `events` folder, opened by the folder button, has your runs: one text file per month (`events_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck;event;aside`, where everything after the currency is optional (no event = Standard, `aside` = gems set aside) and `?` after the currency meaning it was guessed). To back up your history or move it to another PC, copy the whole `MTGA_Event_Manager` folder. `app_files` is only for the app (preferences, gem changes entered by hand, list of the runs already imported). Up to version 2.4 everything was in a folder called `dati`: the first start copies its files to the new folders and leaves it untouched as a backup. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
+Everything is stored locally in `Documents\MTGA_Event_Manager` (Linux: `~/.local/share/MTGA_Event_Manager`). The `events` folder, opened by the folder button, has your runs: one text file per month (`events_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck;event;aside`, where everything after the currency is optional (no event = Standard, `aside` = gems set aside) and `?` after the currency meaning it was guessed). To back up your history or move it to another PC, copy the whole `MTGA_Event_Manager` folder. `app_files` is only for the app (preferences, gem changes entered by hand, list of the runs already imported, error log). Up to version 2.4 everything was in a folder called `dati`: the first start copies its files to the new folders and leaves it untouched as a backup. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
 
 ## Reporting a bug
-Open an [issue](https://github.com/Archer442/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.
+Open an [issue](https://github.com/Archer442/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the app showed an error or closed by itself, attach `app_files\errors.log` from the [data folder](#your-data): it lists the errors with the version and the operating system. It stays on your PC until you send it, and its file paths can contain your Windows user name. If the problem is about the log import, say whether the run was paid with Gold or Gems.
 
 ## Run from source
 Requires Python 3.10+ with Tkinter (included in the Windows installer; on Debian/Ubuntu: `sudo apt install python3-tk`). No extra packages are needed.
@@ -97,7 +97,7 @@ python -m unittest discover -s tests
 ```
 
 ## Code layout
-- `app.py`: entry point. `paths.py`, `settings.py`, `version.py`, `i18n.py`: folders, preferences, version and update check, texts in both languages.
+- `app.py`: entry point. `paths.py`, `settings.py`, `version.py`, `error_log.py`, `i18n.py`: folders, preferences, version and update check, errors and crashes, texts in both languages.
 - `core/`: data and calculations, with no graphics. Each type of event (costs, rewards, name in the MTGA log) is described in `core/event_types.py`.
 - `ui/`: reusable graphic components (buttons, tables, menus, icons).
 - `windows/`: the windows of the app.

@@ -162,6 +162,10 @@ class EventManager(StorageMixin, LogImportMixin, GemMovementsMixin):
             self.total_gold_spent, self.total_packs, self.gem_balance, self.total_events,
             per_deck=self.deck_filter is not None)
 
+    def has_runs(self):
+        """True if at least one run of any event has ever been recorded."""
+        return any(self.read_events_file(path) for path in self._month_files())
+
     def overall_gem_balance(self):
         """Gems won minus gems spent over ALL the months and ALL the events, plus the manual movements.
         The gems set aside do not count, but the entries paid with gems always do: those were really spent.

@@ -37,14 +37,16 @@ class WinrateCard(ui.Card):
             self.coords(g["line2"], xt, h // 2 + px(22))
 
     def set_value(self, group, value, color, line1, line2):
+        """value None: nothing played yet, a dash is shown instead of 0%."""
         self.itemconfigure(group["line1"], text=line1)
         self.itemconfigure(group["line2"], text=line2)
-        initial = group["value"]
+        initial, empty = group["value"], value is None
+        value = value or 0.0
 
         def step(t_anim):
             v = group["value"] = initial + (value - initial) * t_anim
             group["ring"].draw(v / 100, color)
-            self.itemconfigure(group["pct"], text=f"{v:.1f}%", fill=color)
+            self.itemconfigure(group["pct"], text="–" if empty else f"{v:.1f}%", fill=color)
 
         self.animate(group["pct"], 750, step, ease=ui.ease_out_quint)
 

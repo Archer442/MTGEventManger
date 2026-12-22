@@ -1,6 +1,7 @@
 """Animations, background work and mouse wheel."""
 import ctypes
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -69,6 +70,10 @@ class Animator:
                 # The widget was closed while it was being animated
                 if self._active.get(key) is anim:
                     del self._active[key]
+                continue
+            except Exception:
+                self._active.pop(key, None)  # without this, the same error would come back at every frame
+                self.root.report_callback_exception(*sys.exc_info())
                 continue
             if t >= 1 and self._active.get(key) is anim:
                 del self._active[key]

@@ -6,6 +6,7 @@ import time
 from bisect import bisect_right
 from datetime import datetime
 
+import error_log
 import paths
 from core.event_types import EVENT_TYPES, event_type_from_log
 
@@ -339,6 +340,7 @@ class LogImportMixin:
             self._log_file_id = file_id
             content, self._log_offset = self._read_from(path, self._log_offset)
         except Exception as e:
+            error_log.record(e, "reading the MTGA log")
             self._log_offset = None
             return {"status": "error", "imported": 0, "message": str(e)}
 

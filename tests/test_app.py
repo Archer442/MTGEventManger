@@ -12,6 +12,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import error_log
 import i18n
 import paths
 import settings
@@ -64,6 +65,49 @@ class WithTempDirs(unittest.TestCase):
     def events(self):
         return [(e["date"], e["wins"], e["losses"], e["method"], e["uncertain"], e["deck"])
                 for e in self.m.get_event_history()]
+
+
+class TestErrorLog(WithTempDirs):
+    def setUp(self):
+        super().setUp()
+        self.file = os.path.join(self.folder, "app_files", "errors.log")
+        for patch in (mock.patch("error_log.ERROR_FILE", self.file), mock.patch("error_log._last_error", None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_saves_the_traceback_once(self):
+        def fail():
+            try:
+                raise ValueError("broken “run”")
+            except ValueError as e:
+                return error_log.record(e, "a test")
+        self.assertEqual([fail() for _ in range(3)], [True, False, False])
+        with open(self.file, encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count("ValueError: broken “run”"), 1)
+        self.assertIn("in fail", text)
+
+    def test_unwritable_folder_does_not_stop_the_app(self):
+        with mock.patch("error_log._write", side_effect=OSError("disk full")):
+            error_log.record(ValueError("x"), "a test")
+
+    def test_keeps_only_the_recent_part(self):
+        error_log._write("old" + "x" * error_log.MAX_SIZE + "recent")
+        error_log._trim()
+        self.assertLessEqual(os.path.getsize(self.file), error_log.MAX_SIZE // 2)
+        with open(self.file, encoding="utf-8") as f:
+            self.assertTrue(f.read().endswith("recent"))
+
+
+class TestSource(unittest.TestCase):
+    def test_every_file_compiles(self):
+        """The Linux build uses Python 3.10: newer syntax in a window would stop the app there."""
+        for folder in ("", "core", "ui", "windows"):
+            for name in os.listdir(os.path.join(ROOT, folder)):
+                if name.endswith(".py"):
+                    path = os.path.join(ROOT, folder, name)
+                    with open(path, encoding="utf-8") as f:
+                        compile(f.read(), path, "exec")
 
 
 class TestLog(WithTempDirs):

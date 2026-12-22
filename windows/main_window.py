@@ -2,6 +2,7 @@
 import os
 import tkinter as tk
 
+import error_log
 import i18n
 import paths
 import settings
@@ -28,6 +29,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
 
     def __init__(self, root):
         self.root = root
+        root.report_callback_exception = self._callback_error
         ui.initialize(root)
         self.anim = ui.Animator(root)
         self._available_update = None  # (version, url) if there is a newer release on GitHub
@@ -49,7 +51,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         self.log_reader = LogReader()
         self.events = []
         self.gem_balance = 0
-        self.auto_log_on = True
+        self.auto_log_on = settings.load().get("auto_log") is not False
         self._log_timer = None
         self._reading_log = False
         self._manual_import_pending = False
@@ -64,6 +66,16 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         # The first full read of the log starts after the opening animations
         self._log_timer = self.root.after(2500, self._auto_log_tick)
         self.root.after(4000, self._check_for_updates)
+
+    def _callback_error(self, _kind, error, _trace):
+        """An error in a button or in a timer: the app goes on, the details are in the error log."""
+        if isinstance(error, KeyboardInterrupt):
+            raise error
+        if error_log.record(error, "the interface"):
+            try:
+                self.toast.show(t("toast_error"), Theme.RED)
+            except (AttributeError, tk.TclError):
+                pass  # the window is not ready yet, or is closing
 
     def _title(self):
         return f"{t('window_title', event=self._event_name())}  v{version.VERSION}"
@@ -364,7 +376,8 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         wr, event_wr = m.match_winrate(), m.event_winrate()
         threshold = m.simulator.breakeven_winrate()
         if m.total_events == 0:
-            wr_color = event_color = Theme.TEXT
+            wr = event_wr = None
+            wr_color = event_color = Theme.TEXT_3
         else:
             wr_color = self._wr_color(wr, threshold)
             event_color = Theme.GREEN if event_wr >= 50 else Theme.RED
@@ -389,6 +402,9 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
 
         with DATA_LOCK:
             self.events = m.get_event_history()
+            first_use = not self.events and not m.has_runs()
+        # Whoever has not recorded anything yet needs to know how to make the import work
+        self.table.set_empty_text(t("table_first_use" if first_use else "table_empty"))
         self.view_menu.set_items(self._view_options())
 
         self.count_label.configure(text=str(len(self.events)) if self.events else "")
