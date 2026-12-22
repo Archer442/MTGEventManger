@@ -8,6 +8,7 @@ from ui.animation import bind_wheel, ease_out_cubic, linear
 from ui.controls import BaseCanvas
 from ui.drawing import RoundedRect
 from ui.theme import Theme, blend, fit_text, font, px
+from ui.tooltip import Tooltip
 
 
 class Table(BaseCanvas):
@@ -18,11 +19,11 @@ class Table(BaseCanvas):
     The column of kind "score" uses bold.
     The column of kind "help" shows a small "?" next to the text, which calls on_help(index).
     The column of kind "check" shows a checkbox after the text, which calls on_check(index); its state is
-    in the row, under "checked".
+    in the row, under "checked". check_hint(checked) returns the text that explains it on mouse over.
 """
 
     def __init__(self, parent, anim, columns, empty, on_change=None, on_double=None, on_delete=None, on_help=None,
-                 on_check=None):
+                 on_check=None, check_hint=None):
         super().__init__(parent, anim, Theme.CARD, height=px(120), takefocus=1)
         self.columns = columns  # (title, weight, anchor, kind)
         self.rows = []
@@ -34,6 +35,8 @@ class Table(BaseCanvas):
         self._help_col = next((i for i, c in enumerate(columns) if c[3] == "help"), None)
         self._hovered_help = None
         self.on_check = on_check
+        self._check_hint = check_hint
+        self._tooltip = Tooltip(self)
         self._check_col = next((i for i, c in enumerate(columns) if c[3] == "check"), None)
         self._hovered_check = None
 
@@ -154,6 +157,7 @@ class Table(BaseCanvas):
         return "break"
 
     def _scroll_to(self, y, immediate=False):
+        self._tooltip.hide()
         self._target_y = self._clamp(y)
         if immediate or self.anim.reduced:
             self._y = self._target_y
@@ -262,6 +266,10 @@ class Table(BaseCanvas):
             return
         self._hovered_check = i
         self._update_cursor()
+        self._tooltip.hide()
+        if i is not None and self._check_hint is not None:
+            bottom = int(self.header + (i + 1) * self.row_h - self._y) - px(6)
+            self._tooltip.schedule(self._check_hint(self.rows[i].get("checked")), self._check_center(), bottom)
         for slot in self._slots:
             self._recolor_check(slot)
 
@@ -278,6 +286,7 @@ class Table(BaseCanvas):
         self.itemconfigure(tick, fill=Theme.INK, state="normal" if checked and fade > 0.5 else "hidden")
 
     def _toggle_check(self, i):
+        self._tooltip.hide()
         if self.on_check is not None and i is not None and 0 <= i < len(self.rows):
             self.on_check(i)
         return "break"

@@ -181,9 +181,10 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         ))
         # Gems spent or bought outside events
         gems_tile = self.resources["gems"]
-        ui.Button(
-            gems_tile, self.anim, "±", self._open_gem_window, background=Theme.CARD, height=28, size=14, margin=9
-        ).place(relx=1.0, x=-px(10), rely=0.5, anchor="e")
+        gems_button = ui.Button(
+            gems_tile, self.anim, "±", self._open_gem_window, background=Theme.CARD, height=28, size=14, margin=9)
+        gems_button.place(relx=1.0, x=-px(10), rely=0.5, anchor="e")
+        ui.add_tooltip(gems_button, t("hint_gems"))
 
         # --- Analysis ---
         analysis = tk.Frame(body, bg=Theme.BACKGROUND)
@@ -237,7 +238,8 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             history_card, self.anim, self._columns(),
             empty=t("table_empty"),
             on_change=self._on_selection, on_double=self._edit_selected, on_delete=self._delete_selected,
-            on_help=lambda i: self._explain_event(self.events[i]), on_check=self._toggle_aside
+            on_help=lambda i: self._explain_event(self.events[i]), on_check=self._toggle_aside,
+            check_hint=lambda checked: t("hint_not_aside" if checked else "hint_aside")
         )
         self.table.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=(0, px(10)))
         self.toast = ui.Toast(history_card, self.anim)

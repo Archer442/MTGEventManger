@@ -6,4 +6,5 @@ from ui.dropdown import Dropdown, LanguagePicker, TitleDropdown
 from ui.icons import ICONS_DIR, icon
 from ui.table import Table
 from ui.theme import Theme, blend, enable_dpi, font, initialize, px
+from ui.tooltip import Tooltip, add_tooltip
 from ui.windows import Toast, Window, color_title_bar
