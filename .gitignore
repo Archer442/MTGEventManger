@@ -4,7 +4,7 @@ __pycache__/
 .venv/
 venv/
 
-# PyInstaller (l'eseguibile va pubblicato nelle GitHub Releases, non nel repository)
+# PyInstaller (the executable goes in the GitHub Releases, not in the repository)
 build/
 dist/
 
@@ -12,7 +12,7 @@ dist/
 .idea/
 .vscode/
 
-# Sistema
+# System
 Thumbs.db
 desktop.ini
 .DS_Store

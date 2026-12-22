@@ -70,12 +70,12 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 ## Known limitations
 - Only **Standard Event BO1** is tracked: BO3, other formats and other events are ignored.
 - The entry currency is read when you join the event. If the app was closed when you joined and MTGA has already replaced that log (it keeps only the current and the previous session), the currency can't be read: the run is marked with an orange **?** in the Entry column. Open it with **Edit** and save to confirm or fix it.
-- The rewards table is fixed in the code. If Wizards changes the prizes, a new table with its start date must be added to `tabelle_premi`; older runs keep the old prizes.
+- The rewards table is fixed in the code. If Wizards changes the prizes, a new table with its start date must be added to `reward_tables` in `core/event_types.py`; older runs keep the old prizes.
 - Upgrading from 2.3.0 or older: a run you typed in by hand because it had not been imported may be imported again once, if it is still in the previous session's log. Delete the duplicate.
 - The wildcard count only includes the wildcard track (1 every 6 packs opened, every 5th one mythic), not the wildcards you may find inside the packs.
 
 ## Your data
-Everything is stored locally in `Documents\MTGA_Event_Manager\dati` (Linux: `~/.local/share/MTGA_Event_Manager/dati`): one text file per month (`eventi_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional and `?` after the currency meaning it was guessed) plus the list of imported runs. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
+Everything is stored locally in `Documents\MTGA_Event_Manager` (Linux: `~/.local/share/MTGA_Event_Manager`). The `events` folder, opened by the folder button, has your runs: one text file per month (`events_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional and `?` after the currency meaning it was guessed). To back up your history or move it to another PC, copy the whole `MTGA_Event_Manager` folder. `app_files` is only for the app (language, list of the runs already imported). Up to version 2.4 everything was in a folder called `dati`: the first start copies its files to the new folders and leaves it untouched as a backup. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
 
 ## Reporting a bug
 Open an [issue](https://github.com/Archer442/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.
@@ -84,7 +84,7 @@ Open an [issue](https://github.com/Archer442/MTGEventManger/issues) and include 
 Requires Python 3.10+ with Tkinter (included in the Windows installer; on Debian/Ubuntu: `sudo apt install python3-tk`). No extra packages are needed.
 
 ```
-python MTGAEventApp.py
+python app.py
 ```
 
 Tests:
@@ -92,6 +92,12 @@ Tests:
 ```
 python -m unittest discover -s tests
 ```
+
+## Code layout
+- `app.py`: entry point. `paths.py`, `version.py`, `i18n.py`: folders, version and update check, texts in both languages.
+- `core/`: data and calculations, with no graphics. Each type of event (costs, rewards, name in the MTGA log) is described in `core/event_types.py`.
+- `ui/`: reusable graphic components (buttons, tables, menus, icons).
+- `windows/`: the windows of the app.
 
 ## Build the executable
 ```powershell
@@ -101,10 +107,10 @@ pyinstaller MTGAEventManager.spec
 The executable is created in `dist`, for the system you are building on.
 
 ## Publishing a new version (maintainers)
-1. Raise `VERSIONE` in `versione.py`, commit and push.
+1. Raise `VERSION` in `version.py` and merge it into `main`.
 2. Push a tag with the same number and a leading `v` (e.g. `v2.4.0`): GitHub Actions runs the tests, builds the Windows and Linux files and publishes the release.
 
-Users on an older version will see the **Update available** button the next time they open the app.
+Users on an older version will see a strip with a **Download** button the next time they open the app.
 
 ## About this project
 I play a lot of Standard Event BO1 and wanted a clear answer to one question: is my gold actually worth more in events than in the shop? I couldn't find a tool that answered it, so I made this one for myself and decided to share it.
