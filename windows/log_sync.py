@@ -54,7 +54,9 @@ class LogSyncMixin:
         if uncertain_count:
             self.toast.show(t("toast_uncertain", n=result["imported"], i=uncertain_count), Theme.ORANGE)
         else:
-            self.toast.show(t("toast_imported", n=result["imported"]))
+            # The runs may belong to an event that is not the one being shown
+            events = dict.fromkeys(d["event"] for d in result["details"])
+            self.toast.show(t("toast_imported", n=result["imported"], events=", ".join(map(self._event_name, events))))
 
     def _import_log_manually(self):
         if self._manual_import_pending:

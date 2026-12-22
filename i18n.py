@@ -1,9 +1,4 @@
-import json
-import os
-
-from paths import APP_FILES_DIR, write_file
-
-CONFIG_FILE = os.path.join(APP_FILES_DIR, "config.json")
+import settings
 
 LANGUAGES = [
     ("en", "English"),
@@ -25,8 +20,29 @@ MONTH_NAMES = {
 
 TEXTS = {
     "en": {
-        "app_title": "MTGA Standard Event BO1 — Economy Manager",
-        "header_title": "Standard Event BO1",
+        "app_title": "MTGA Event Manager",
+        "gems_title": "Edit gems",
+        "gems_note": "Record the gems you spend or receive outside events. They change only the balance and the gem entries, not your statistics.",
+        "gems_balance": "Current balance: {n} gems",
+        "gems_out": "Spent",
+        "gems_in": "Received",
+        "gems_mastery": "Mastery Pass",
+        "gems_cosmetics": "Cosmetics",
+        "gems_other_out": "Other",
+        "gems_bought": "Bought",
+        "gems_other_in": "Other",
+        "gems_amount": "Gems",
+        "gems_detail": "Note (optional)",
+        "gems_record": "Record",
+        "gems_reason": "Reason",
+        "gems_col_note": "Note",
+        "gems_empty": "No gem changes recorded by hand.",
+        "gems_err_title": "Gems",
+        "gems_err_msg": "Enter a number of gems between 1 and 1,000,000.",
+        "window_title": "MTGA {event} — Economy Manager",
+        "event_standard_bo1": "Standard Event BO1",
+        "event_historic_bo1": "Historic Event BO1",
+        "event_pioneer_bo1": "Pioneer Event BO1",
         "lifetime": "Lifetime",
         "btn_add": "+  Add event",
         "btn_simulate": "Simulate runs",
@@ -50,6 +66,7 @@ TEXTS = {
         "btn_edit": "Edit",
         "btn_delete": "Delete",
         "btn_cancel": "Cancel",
+        "btn_close": "Close",
         "btn_ok": "OK",
         "btn_save_new": "Save event",
         "btn_save_edit": "Save changes",
@@ -112,7 +129,7 @@ TEXTS = {
         "ex_packs_none": "No packs this time: the overall balance is −{n} gem-equivalent.",
         "ex_packs_note": "The pack value is for comparison only: it is not added to your gem balance and does not pay for further entries.",
         "ex_pip": "You also earned {n} Play-In Point. Play-In Points are used for Qualifier Play-In events and have no store price, so they are not counted in the value.",
-        "ex_note": "Store reference: 1 pack = 1,000 gold = 200 gems, so 2,500 gold ≈ 500 gems. The pack value is only used to compare; the Gems balance only counts gems you actually received.",
+        "ex_note": "Store reference: 1 pack = 1,000 gold = 200 gems, so 2,500 gold ≈ 500 gems. The pack value is only used to compare; the Gems balance only counts real gems.",
         "btn_decks": "Decks",
         "folder_error_title": "Cannot open the folder",
         "filter_all_decks": "All decks",
@@ -128,8 +145,8 @@ TEXTS = {
         "dlg_deck": "Deck (optional)",
         "update_available": "Version {v} is available  (you have {current})",
         "btn_download": "Download",
-        "gold_2500": "Gold (2,500)",
-        "gems_375": "Gems (375)",
+        "entry_gold": "Gold ({n})",
+        "entry_gems": "Gems ({n})",
         "status_no_events": "No events recorded",
         "status_positive": "WORTH IT! You're beating the Shop",
         "status_neutral": "BREAK EVEN with the Shop",
@@ -138,7 +155,7 @@ TEXTS = {
         "toast_saved": "Event saved",
         "toast_edited": "Changes saved",
         "toast_no_runs": "No new completed runs found in MTGA log",
-        "toast_imported": "Imported {n} new Standard Event BO1 run(s) from MTGA log!",
+        "toast_imported": "Imported {n} new run(s) from MTGA log: {events}",
         "popup_delete_title": "Delete event",
         "popup_delete_msg": "Do you want to permanently delete the event from {date} ({v}W – {s}L)?",
         "popup_log_title": "MTGA log setup",
@@ -164,8 +181,8 @@ TEXTS = {
         "dlg_incomplete_title": "Incomplete result",
         "dlg_incomplete_msg": "Select both wins and losses.",
         "dlg_balance_title": "Insufficient gem balance",
-        "dlg_balance_msg": "You only have {g} gems won from events (375 needed).\nDo you want to record it anyway?",
-        "sim_title": "Standard Event BO1 Simulator",
+        "dlg_balance_msg": "Your gem balance is {g} ({c} needed).\nDo you want to record it anyway?",
+        "sim_title": "{event} Simulator",
         "sim_starting_gold": "Starting gold",
         "sim_num_events": "# of events",
         "sim_wr_pct": "Match win rate (%)",
@@ -234,8 +251,29 @@ TEXTS = {
         "migration_failed": "Your saved runs could not be copied to the new folder:\n{e}\n\nNothing was lost: they are still in\n{path}\n\nClose the app and try again.",
     },
     "it": {
-        "app_title": "MTGA Standard Event BO1 — Economy Manager",
-        "header_title": "Standard Event BO1",
+        "app_title": "MTGA Event Manager",
+        "gems_title": "Modifica gemme",
+        "gems_note": "Segna le gemme spese o ricevute fuori dagli eventi. Cambiano solo il saldo e gli ingressi in gemme, non le statistiche.",
+        "gems_balance": "Saldo attuale: {n} gemme",
+        "gems_out": "Spese",
+        "gems_in": "Ricevute",
+        "gems_mastery": "Mastery Pass",
+        "gems_cosmetics": "Cosmetici",
+        "gems_other_out": "Altro",
+        "gems_bought": "Comprate",
+        "gems_other_in": "Altro",
+        "gems_amount": "Gemme",
+        "gems_detail": "Nota (facoltativa)",
+        "gems_record": "Registra",
+        "gems_reason": "Motivo",
+        "gems_col_note": "Nota",
+        "gems_empty": "Nessuna modifica alle gemme fatta a mano.",
+        "gems_err_title": "Gemme",
+        "gems_err_msg": "Inserisci un numero di gemme tra 1 e 1.000.000.",
+        "window_title": "MTGA {event} — Economy Manager",
+        "event_standard_bo1": "Standard Event BO1",
+        "event_historic_bo1": "Historic Event BO1",
+        "event_pioneer_bo1": "Pioneer Event BO1",
         "lifetime": "Lifetime",
         "btn_add": "+  Aggiungi evento",
         "btn_simulate": "Simula run",
@@ -259,6 +297,7 @@ TEXTS = {
         "btn_edit": "Modifica",
         "btn_delete": "Elimina",
         "btn_cancel": "Annulla",
+        "btn_close": "Chiudi",
         "btn_ok": "OK",
         "btn_save_new": "Salva evento",
         "btn_save_edit": "Salva modifiche",
@@ -321,7 +360,7 @@ TEXTS = {
         "ex_packs_none": "Nessuna busta questa volta: il bilancio complessivo è di −{n} gemme equivalenti.",
         "ex_packs_note": "Il valore delle buste serve solo per il confronto: non entra nel saldo gemme e non finanzia altri ingressi.",
         "ex_pip": "In più hai ottenuto {n} Play-In Point. I Play-In Point servono per le qualificazioni e non hanno un prezzo nello store, quindi non sono conteggiati nel valore.",
-        "ex_note": "Riferimento dello store: 1 busta = 1.000 oro = 200 gemme, quindi 2.500 oro ≈ 500 gemme. Il valore delle buste serve solo per il confronto; il Saldo gemme conta solo le gemme ricevute davvero.",
+        "ex_note": "Riferimento dello store: 1 busta = 1.000 oro = 200 gemme, quindi 2.500 oro ≈ 500 gemme. Il valore delle buste serve solo per il confronto; il Saldo gemme conta solo gemme vere.",
         "btn_decks": "Mazzi",
         "folder_error_title": "Impossibile aprire la cartella",
         "filter_all_decks": "Tutti i mazzi",
@@ -337,8 +376,8 @@ TEXTS = {
         "dlg_deck": "Mazzo (facoltativo)",
         "update_available": "È disponibile la versione {v}  (hai la {current})",
         "btn_download": "Scarica",
-        "gold_2500": "Oro (2.500)",
-        "gems_375": "Gemme (375)",
+        "entry_gold": "Oro ({n})",
+        "entry_gems": "Gemme ({n})",
         "status_no_events": "Nessun evento registrato",
         "status_positive": "WORTH IT! Stai battendo lo Shop",
         "status_neutral": "IN PAREGGIO con lo Shop",
@@ -347,7 +386,7 @@ TEXTS = {
         "toast_saved": "Evento salvato",
         "toast_edited": "Modifiche salvate",
         "toast_no_runs": "Nessuna nuova run conclusa nel log di MTGA",
-        "toast_imported": "Importati {n} nuovi Standard Event BO1 dal log di MTGA!",
+        "toast_imported": "Importate {n} nuove run dal log di MTGA: {events}",
         "popup_delete_title": "Elimina evento",
         "popup_delete_msg": "Vuoi eliminare definitivamente l'evento del {date} ({v}V – {s}S)?",
         "popup_log_title": "Configurazione log MTGA",
@@ -373,8 +412,8 @@ TEXTS = {
         "dlg_incomplete_title": "Risultato incompleto",
         "dlg_incomplete_msg": "Scegli sia le vittorie sia le sconfitte.",
         "dlg_balance_title": "Saldo gemme insufficiente",
-        "dlg_balance_msg": "Hai solo {g} gemme vinte dagli eventi (servono 375).\nVuoi registrare comunque l'evento?",
-        "sim_title": "Simulatore Standard Event BO1",
+        "dlg_balance_msg": "Il tuo saldo è di {g} gemme (ne servono {c}).\nVuoi registrare comunque l'evento?",
+        "sim_title": "Simulatore {event}",
         "sim_starting_gold": "Oro iniziale",
         "sim_num_events": "N° eventi",
         "sim_wr_pct": "Win rate partite (%)",
@@ -445,24 +484,9 @@ TEXTS = {
 }
 
 
-def load_language(config_file=CONFIG_FILE):
-    try:
-        if os.path.isfile(config_file):
-            with open(config_file, "r", encoding="utf-8") as f:
-                code = json.load(f).get("lang", "en")
-                if code in TEXTS:
-                    return code
-    except Exception:
-        pass
-    return "en"
-
-
-def save_language(code):
-    try:
-        os.makedirs(APP_FILES_DIR, exist_ok=True)
-        write_file(CONFIG_FILE, json.dumps({"lang": code}))
-    except Exception:
-        pass
+def load_language(config_file=None):
+    code = settings.load(config_file).get("lang")
+    return code if code in TEXTS else "en"
 
 
 _current_language = load_language()
@@ -482,7 +506,7 @@ def set_language(code):
     global _current_language
     if code in TEXTS:
         _current_language = code
-        save_language(code)
+        settings.save(lang=code)
 
 
 def t(key, **kwargs):

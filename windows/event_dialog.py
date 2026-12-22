@@ -123,7 +123,7 @@ class EventDialogMixin:
 
         label(t("dlg_entry"), 14)
         method_sel = ui.SegmentedControl(
-            body, self.anim, [("oro", t("gold_2500")), ("gemme", t("gems_375"))], default_method,
+            body, self.anim, [(m, self._entry_text(m)) for m in ("oro", "gemme")], default_method,
             change_method, background=Theme.CARD, width=130, colors={"oro": Theme.GOLD, "gemme": Theme.GEM}
         )
         method_sel.pack(anchor="w")
@@ -184,7 +184,7 @@ class EventDialogMixin:
             if not is_edit and method == "gemme" and self.gem_balance < self.manager.event_type.gem_cost:
                 if not self._show_popup(
                     dialog, t("dlg_balance_title"),
-                    t("dlg_balance_msg", g=self.gem_balance),
+                    t("dlg_balance_msg", g=ui.format_number(self.gem_balance), c=self._num(self.manager.event_type.gem_cost)),
                     kind="warning", ask_confirm=True, confirm_text=t("btn_record")
                 ):
                     return

@@ -1,8 +1,8 @@
-# MTGA Standard Event BO1 — Economy Manager
+# MTGA Event Manager
 
 > **Work in progress.** The current stable release is **v2.2.0** (Windows only). The code here is ahead of it: the Linux build and the features marked "from v2.3.0" will come with the next release, together with support for more event types.
 
-A lightweight, standalone Windows and Linux desktop app to track your **MTG Arena Standard Event BO1** economy and see whether you are actually beating the Store — no overlays, no accounts, no background bloat.
+A lightweight, standalone Windows and Linux desktop app to track your **MTG Arena best-of-one events** (Standard, Historic and Pioneer) and see whether you are actually beating the Store — no overlays, no accounts, no background bloat.
 
 ![Main window](docs/screenshots/dashboard.png)
 
@@ -30,14 +30,15 @@ MTGA_LOG_DIR="/path/to/MTGA" ./MTGA-Event-Manager
 Your data is kept when you replace the `.exe` with a newer version. When a new version is published, the app shows an **Update available** button at the top (it only opens the download page; nothing is downloaded automatically).
 
 ## Features
-- **Automatic log import:** Reads MTGA's `Player.log` in the background (while the app is open) and imports completed Standard Event BO1 runs with their entry currency (Gold or Gems), the deck you played and the rewards.
+- **Standard, Historic and Pioneer events:** pick the event from the title at the top; win rate, runs and decks are shown for that event only. Runs of all three are imported, whichever one you are looking at.
+- **Automatic log import:** Reads MTGA's `Player.log` in the background (while the app is open) and imports completed runs with their entry currency (Gold or Gems), the deck you played and the rewards.
 - **Economic result of every run:** each run is classified by what it actually earned, taking the entry currency into account (a 3-3 paid with Gems is not the same as a 3-3 paid with Gold). Click the **?** next to the balance to see what you spent, what you received (gems, packs, Play-In Points) and both balances:
   - *spendable currency* — gems received minus the entry cost (2,500 gold ≈ 500 gems): this is what funds the next entries;
   - *including packs* — the same, counting each pack at its store price (200 gems), only to compare profitability.
 
   The Balance column shows one word: **Loss** (red, a loss even counting packs) · **Even** / **Packs value** (orange, break-even or positive only thanks to packs) · **Profit** (green, the gems alone pay the entry back) · **Max** (bright gold, 7 wins, with ★ next to the score). The exact numbers are in the **?**. Play-In Points have no store price and are never converted.
 - **Stats by deck:** The **Decks** button shows runs, match win rate, events won, packs and gems for each deck. The comparison with the shop also counts gems (200 = 1 pack), so a deck played with gem entries does not look free.
-- **Gem balance across months:** Gems won in one month and spent in the next are tracked correctly.
+- **One gem balance:** as in MTG Arena, gems are shared by all events and carry over from one month to the next. With the **±** button you record what happens outside events (Mastery Pass, cosmetics, gems you bought): it changes the balance and the gem entries, not your statistics.
 - **Shop comparison:** Compares won packs against what you could have bought directly in the Store (every 10 packs the shop adds a Golden Pack, counted as one pack). Below the bars: what a pack really cost you in gold and a rough count of the wildcards guaranteed by the wildcard track (1 every 6 packs, mythic every 30).
 - **Deck filter:** next to the month menu, pick a deck to see its own win rate, gold spent, packs and runs. Gem balance and gem entries always stay account-wide.
 - **Data folder button:** the small folder button next to the menus opens the folder with your monthly files and settings.
@@ -61,21 +62,22 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 3. Restart MTG Arena.
 
 ## How the log import works
-- Only **completed** Standard Event BO1 runs (7 wins or 3 losses) are imported, each one only once. Runs finished while the app was closed are recovered from the current and the previous session's log.
+- Only **completed** best-of-one Standard, Historic and Pioneer Event runs (7 wins or 3 losses) are imported, each one only once. Runs finished while the app was closed are recovered from the current and the previous session's log.
 - If a run can't be saved, the import is retried and a message is shown.
 - The entry currency is read from the payment MTGA records when you join (`EventPayEntry` → Gold or Gems), so runs paid with Gems are no longer logged as Gold.
 - After the first read, only the new part of `Player.log` is analysed, so the app stays responsive while you play.
 - If you delete an imported run, it will not be imported again.
 
 ## Known limitations
-- Only **Standard Event BO1** is tracked: BO3, other formats and other events are ignored.
+- Only the best-of-one **Standard, Historic and Pioneer Events** are tracked: BO3, other formats and other events are ignored.
+- The names MTG Arena gives to the Historic and Pioneer Events in the log have not been checked on a recent run yet. If one of your runs is not imported, add it by hand and please open an issue.
 - The entry currency is read when you join the event. If the app was closed when you joined and MTGA has already replaced that log (it keeps only the current and the previous session), the currency can't be read: the run is marked with an orange **?** in the Entry column. Open it with **Edit** and save to confirm or fix it.
 - The rewards table is fixed in the code. If Wizards changes the prizes, a new table with its start date must be added to `reward_tables` in `core/event_types.py`; older runs keep the old prizes.
 - Upgrading from 2.3.0 or older: a run you typed in by hand because it had not been imported may be imported again once, if it is still in the previous session's log. Delete the duplicate.
 - The wildcard count only includes the wildcard track (1 every 6 packs opened, every 5th one mythic), not the wildcards you may find inside the packs.
 
 ## Your data
-Everything is stored locally in `Documents\MTGA_Event_Manager` (Linux: `~/.local/share/MTGA_Event_Manager`). The `events` folder, opened by the folder button, has your runs: one text file per month (`events_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional and `?` after the currency meaning it was guessed). To back up your history or move it to another PC, copy the whole `MTGA_Event_Manager` folder. `app_files` is only for the app (language, list of the runs already imported). Up to version 2.4 everything was in a folder called `dati`: the first start copies its files to the new folders and leaves it untouched as a backup. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
+Everything is stored locally in `Documents\MTGA_Event_Manager` (Linux: `~/.local/share/MTGA_Event_Manager`). The `events` folder, opened by the folder button, has your runs: one text file per month (`events_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck;event`, the deck and the event being optional (no event = Standard) and `?` after the currency meaning it was guessed). To back up your history or move it to another PC, copy the whole `MTGA_Event_Manager` folder. `app_files` is only for the app (settings, gem changes entered by hand, list of the runs already imported). Up to version 2.4 everything was in a folder called `dati`: the first start copies its files to the new folders and leaves it untouched as a backup. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
 
 ## Reporting a bug
 Open an [issue](https://github.com/Archer442/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.
@@ -94,7 +96,7 @@ python -m unittest discover -s tests
 ```
 
 ## Code layout
-- `app.py`: entry point. `paths.py`, `version.py`, `i18n.py`: folders, version and update check, texts in both languages.
+- `app.py`: entry point. `paths.py`, `settings.py`, `version.py`, `i18n.py`: folders, preferences, version and update check, texts in both languages.
 - `core/`: data and calculations, with no graphics. Each type of event (costs, rewards, name in the MTGA log) is described in `core/event_types.py`.
 - `ui/`: reusable graphic components (buttons, tables, menus, icons).
 - `windows/`: the windows of the app.

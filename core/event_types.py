@@ -1,14 +1,14 @@
 """Event types: entry costs, rewards and how to recognize them in the MTGA log.
 
-To support another event, describe it here as a new EventType.
+To support another event, describe it here as a new EventType and add it to EVENT_TYPES.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 
 @dataclass(frozen=True)
 class EventType:
-    key: str
+    key: str  # written in the saved runs: never change it
     gold_cost: int
     gem_cost: int
     # A run ends when it reaches one of these two
@@ -46,6 +46,9 @@ class EventType:
         return any(name in lower_name for name in self.log_names)
 
 
+# Best-of-three, limited and special events: they have other costs and rewards
+_NOT_BO1_EVENTS = ("trad", "bo3", "bestof3", "brawl", "pauper", "draft", "sealed", "mwm")
+
 STANDARD_BO1 = EventType(
     key="standard_bo1",
     gold_cost=2500,
@@ -67,8 +70,24 @@ STANDARD_BO1 = EventType(
     ),
     log_names=("constructed_event", "standard_event"),
     # Keywords that exclude BO3 and other formats from the import
-    log_exclusions=(
-        "trad", "bo3", "bestof3", "alchemy", "historic", "timeless",
-        "explorer", "pioneer", "brawl", "draft", "sealed", "mwm",
-    ),
+    log_exclusions=_NOT_BO1_EVENTS + ("alchemy", "historic", "timeless", "explorer", "pioneer"),
 )
+
+# Same costs and rewards as Standard
+HISTORIC_BO1 = replace(
+    STANDARD_BO1, key="historic_bo1", log_names=("historic_event",),
+    log_exclusions=_NOT_BO1_EVENTS + ("alchemy", "timeless", "explorer", "pioneer"))
+
+# MTGA still calls Pioneer by its old name, Explorer, in several places of the log: both are accepted
+PIONEER_BO1 = replace(
+    STANDARD_BO1, key="pioneer_bo1", log_names=("pioneer_event", "explorer_event"),
+    log_exclusions=_NOT_BO1_EVENTS + ("alchemy", "historic", "timeless"))
+
+EVENT_TYPES = {e.key: e for e in (STANDARD_BO1, HISTORIC_BO1, PIONEER_BO1)}
+# Runs saved without an event (all those before Historic and Pioneer were added) are of this one
+DEFAULT_EVENT = STANDARD_BO1.key
+
+
+def event_type_from_log(event_name):
+    """EventType of MTGA's internal event name, None if the app does not track it."""
+    return next((e for e in EVENT_TYPES.values() if e.matches(event_name)), None)

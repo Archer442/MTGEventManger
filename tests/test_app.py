@@ -14,16 +14,17 @@ sys.path.insert(0, ROOT)
 
 import i18n
 import paths
+import settings
 from core import migration
 from core.economy import Economy
-from core.event_types import STANDARD_BO1
+from core.event_types import STANDARD_BO1, event_type_from_log
 from core.manager import EventManager
 from core.simulator import Simulator
 
 
-def course(uid, wins, losses, **extra):
+def course(uid, wins, losses, event_name="Constructed_Event_2026", **extra):
     return json.dumps({"Courses": [{
-        "CourseId": uid, "InternalEventName": "Constructed_Event_2026", "CurrentModule": "ClaimPrize",
+        "CourseId": uid, "InternalEventName": event_name, "CurrentModule": "ClaimPrize",
         "CurrentWins": wins, "CurrentLosses": losses, **extra}]}) + "\n"
 
 
@@ -47,6 +48,7 @@ class WithTempDirs(unittest.TestCase):
         patches = mock.patch.multiple(
             EventManager, EVENTS_DIR=events, IMPORTED_FILE=os.path.join(folder.name, "app_files", "imported_runs.txt"),
             METHODS_FILE=os.path.join(folder.name, "app_files", "entry_methods.json"), MTGA_LOG_PATH=self.log,
+            GEMS_FILE=os.path.join(folder.name, "app_files", "gem_movements.txt"),
             PREVIOUS_LOG_PATH=self.previous_log)
         patches.start()
         self.addCleanup(patches.stop)
@@ -125,6 +127,27 @@ class TestLog(WithTempDirs):
         self.m.sync_from_mtga_log(only_new=True)
         self.assertEqual(len(self.events()), 1)
 
+    def test_each_run_goes_to_its_event(self):
+        self.write(log_time("20/12/2026") + payment("s") + payment("h", gems=True) + payment("p")
+                   + course("s", 5, 3) + course("h", 7, 1, "Historic_Event_2026", CourseDeckSummary={"Name": "Elves"})
+                   + course("p", 2, 3, "Explorer_Event_2026") + course("t", 5, 0, "Traditional_Historic_Event"))
+        details = self.m.sync_from_mtga_log()["details"]
+        self.assertEqual([d["event"] for d in details], ["standard_bo1", "historic_bo1", "pioneer_bo1"])
+        self.assertEqual(self.events(), [("20/12/2026", 5, 3, "oro", False, "")])
+        self.m.set_event_type("historic_bo1")
+        self.assertEqual(self.events(), [("20/12/2026", 7, 1, "gemme", False, "Elves")])
+        self.m.set_event_type("pioneer_bo1")
+        self.assertEqual(self.events(), [("20/12/2026", 2, 3, "oro", False, "")])
+
+    def test_entry_request_of_another_event(self):
+        """The currency asked for Historic must not end up on the Standard run played meanwhile."""
+        request = json.dumps({"EventName": "Historic_Event_2026", "EntryCurrencyType": "Gem"}) + "\n"
+        self.write(log_time("20/12/2026") + payment("s") + course("s", 1, 1) + request
+                   + course("h", 0, 0, "Historic_Event_2026") + course("s", 3, 3) + course("h", 4, 3, "Historic_Event_2026"))
+        details = self.m.sync_from_mtga_log()["details"]
+        self.assertEqual([(d["uid"], d["method"], d["uncertain"]) for d in details],
+                         [("s", "oro", False), ("h", "gemme", False)])
+
     def test_sample_log(self):
         self.m.sync_from_mtga_log(os.path.join(ROOT, "tests", "sample_log", "Player.log"))
         self.assertEqual([e[1:4] for e in self.events()], [(2, 3, "oro"), (7, 1, "gemme"), (5, 3, "oro")])
@@ -167,6 +190,63 @@ class TestStorage(WithTempDirs):
         self.assertEqual(vs, {"Gold": -7.0, "Gems": 1.2})
         self.m.set_deck_filter("Gold")
         self.assertEqual(self.m.shop_comparison()["difference"], -7.0)
+
+
+class TestEventTypes(WithTempDirs):
+    def test_event_written_only_when_not_standard(self):
+        self.m.add_event(3, 3, "oro", "10/12/2026", "Red")
+        self.m.add_event(4, 3, "gemme", "11/12/2026", event="historic_bo1")
+        self.m.add_event(5, 3, "oro", "12/12/2026", "Elves", event="pioneer_bo1")
+        with open(self.m.month_file("10/12/2026"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "10/12/2026;3;3;oro;Red\n11/12/2026;4;3;gemme;;historic_bo1\n"
+                                       "12/12/2026;5;3;oro;Elves;pioneer_bo1\n")
+        self.assertEqual((self.m.total_events, self.m.list_decks()), (1, ["Red"]))
+
+    def test_editing_keeps_the_event(self):
+        self.m.set_event_type("historic_bo1")
+        self.m.add_event(3, 3, "oro", "10/12/2026", "Elves")
+        for date in ("11/12/2026", "30/11/2026"):  # same month, then another one
+            ev = self.m.get_event_history()[0]
+            self.m.update_event(ev["file"], ev["index"], 4, 3, "gemme", date=date)
+            self.assertEqual(self.events(), [(date, 4, 3, "gemme", False, "Elves")])
+        self.m.set_event_type("standard_bo1")
+        self.assertEqual(self.events(), [])
+
+    def test_changing_event_clears_the_deck_filter(self):
+        self.m.add_event(3, 3, "oro", "10/12/2026", "Red")
+        self.m.add_event(7, 0, "oro", "10/12/2026", "Elves", event="historic_bo1")
+        self.m.set_deck_filter("Red")
+        self.m.set_event_type("historic_bo1")
+        self.assertEqual((self.m.deck_filter, self.m.total_events, self.m.total_wins), (None, 1, 7))
+
+    def test_gems_are_shared_by_all_events(self):
+        self.m.add_event(7, 0, "oro", "10/12/2026")  # +500
+        self.m.add_event(0, 3, "gemme", "10/12/2026", event="historic_bo1")  # 25 - 375
+        for key in ("standard_bo1", "historic_bo1", "pioneer_bo1"):
+            self.m.set_event_type(key)
+            self.assertEqual(self.m.overall_gem_balance(), 150)
+
+    def test_manual_gem_movements(self):
+        self.m.add_event(7, 0, "oro", "10/12/2026")
+        before = (self.m.shop_comparison(), self.m.total_packs, self.m.gem_balance)
+        self.m.add_gem_movement(3400, "mastery", "December; pass")
+        self.m.add_gem_movement(1600, "bought")
+        self.assertEqual(self.m.overall_gem_balance(), 500 - 3400 + 1600)
+        self.m._reload_active_view()
+        self.assertEqual((self.m.shop_comparison(), self.m.total_packs, self.m.gem_balance), before)
+        self.write("damaged line\n", self.m.GEMS_FILE, mode="a")
+        movements = self.m.read_gem_movements()
+        self.assertEqual([(m["amount"], m["kind"], m["note"]) for m in movements],
+                         [(-3400, "mastery", "December, pass"), (1600, "bought", "")])
+        self.m.delete_gem_movement(movements[0]["index"])
+        self.assertEqual(self.m.overall_gem_balance(), 2100)
+
+    def test_settings_keep_each_other(self):
+        with mock.patch("settings.CONFIG_FILE", os.path.join(self.folder, "new", "config.json")):
+            self.assertEqual(settings.load(), {})
+            settings.save(lang="it")
+            settings.save(event="historic_bo1")
+            self.assertEqual(settings.load(), {"lang": "it", "event": "historic_bo1"})
 
 
 class TestMigration(WithTempDirs):
@@ -252,6 +332,13 @@ class TestMath(unittest.TestCase):
         for name, expected in (("Constructed_Event_2026", True), ("Trad_Constructed_Event_2026", False),
                                ("Constructed_BestOf3", False), ("Historic_Constructed_Event", False), (None, False)):
             self.assertEqual(STANDARD_BO1.matches(name), expected, name)
+        for name, key in (("Constructed_Event_2026", "standard_bo1"), ("Historic_Event", "historic_bo1"),
+                          ("Historic_Event_2026", "historic_bo1"), ("Pioneer_Event_2026", "pioneer_bo1"),
+                          ("Explorer_Event_2026", "pioneer_bo1"), ("Traditional_Explorer_Event_2026", None),
+                          ("Traditional_Historic_Event", None), ("Historic_Play", None), ("Explorer_Play", None),
+                          ("Historic_Ladder", None), ("Alchemy_Event_2026", None), ("QuickDraft_ECL_20261201", None)):
+            found = event_type_from_log(name)
+            self.assertEqual(found and found.key, key, name)
 
     def test_probabilities_and_threshold(self):
         for p in range(101):

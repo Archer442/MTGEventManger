@@ -7,6 +7,7 @@ from bisect import bisect_right
 from datetime import datetime
 
 import paths
+from core.event_types import EVENT_TYPES, event_type_from_log
 
 
 class LogImportMixin:
@@ -181,7 +182,7 @@ class LogImportMixin:
 
             # b) Entry request: {"EventName":"Constructed_Event_2026","EntryCurrencyType":"Gem"}
             name = node.get("EventName") or node.get("InternalEventName") or node.get("eventName") or ""
-            if self.event_type.matches(name):
+            if event_type_from_log(name):
                 for key, value in node.items():
                     if "currency" in key.lower() and isinstance(value, str):
                         method = self._method_from_currency(value)
@@ -195,9 +196,9 @@ class LogImportMixin:
                 if isinstance(delta, dict):
                     gold_d = delta.get("GoldDelta", delta.get("goldDelta"))
                     gems_d = delta.get("GemsDelta", delta.get("gemsDelta"))
-                    if gold_d == -self.event_type.gold_cost:
+                    if any(gold_d == -e.gold_cost for e in EVENT_TYPES.values()):
                         methods["_ultimo_metodo"] = "oro"
-                    elif gems_d == -self.event_type.gem_cost:
+                    elif any(gems_d == -e.gem_cost for e in EVENT_TYPES.values()):
                         methods["_ultimo_metodo"] = "gemme"
 
         if isinstance(node, (dict, list)):
@@ -210,7 +211,9 @@ class LogImportMixin:
             ev_name = node.get("InternalEventName") or node.get("EventName") or node.get("eventName") or ""
             course_id = str(node.get("CourseId") or node.get("courseId") or "")
 
-            if course_id and self.event_type.matches(ev_name):
+            event_type = event_type_from_log(ev_name)
+
+            if course_id and event_type:
                 wins = node.get("CurrentWins", node.get("currentWins"))
                 losses = node.get("CurrentLosses", node.get("currentLosses"))
                 if wins is None and isinstance(node.get("WinLossRecord"), dict):
@@ -234,9 +237,10 @@ class LogImportMixin:
 
                 if isinstance(wins, int) and isinstance(losses, int):
                     # A finished run shows up again in later logs: the date of the first time counts
-                    if self.event_type.is_final_score(wins, losses) and course_id not in finished_runs:
+                    if event_type.is_final_score(wins, losses) and course_id not in finished_runs:
                         finished_runs[course_id] = {
                             "uid": course_id,
+                            "event": event_type.key,
                             "date": block_date,
                             "wins": wins,
                             "losses": losses,
@@ -267,7 +271,7 @@ class LogImportMixin:
             data["deck"] = methods.get("mazzo:" + uid, "")
             self.add_event(
                 data["wins"], data["losses"], data["method"], custom_date=data["date"], deck=data["deck"],
-                uncertain=data["uncertain"])
+                uncertain=data["uncertain"], event=data["event"])
             self._pending_ids.add(uid)
             self._save_imported_id(uid)
             self._pending_ids.discard(uid)
@@ -294,8 +298,8 @@ class LogImportMixin:
 
     def sync_from_mtga_log(self, custom_path=None, only_new=False):
         """
-        Read MTGA's Player.log, extract the finished Standard Event BO1 runs that are
-        not recorded yet and import them with the real date from the log.
+        Read MTGA's Player.log, extract the finished runs of all the events in EVENT_TYPES that
+        are not recorded yet and import them with the real date from the log.
         With only_new=True only the part of the log written since the last read is parsed.
 """
         path = custom_path or self.MTGA_LOG_PATH
@@ -353,7 +357,7 @@ class LogImportMixin:
                 "status": "ok",
                 "imported": len(newly_imported),
                 "details": newly_imported,
-                "message": f"Imported {len(newly_imported)} new Standard Event BO1 run(s) from the MTGA log!"
+                "message": f"Imported {len(newly_imported)} new run(s) from the MTGA log!"
             }
 
         detailed_enabled = (
@@ -377,5 +381,5 @@ class LogImportMixin:
         return {
             "status": "nothing_new",
             "imported": 0,
-            "message": "No new finished Standard Event BO1 run found in the current MTGA log."
+            "message": "No new finished run found in the current MTGA log."
         }

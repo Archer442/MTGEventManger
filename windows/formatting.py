@@ -15,6 +15,16 @@ class FormattingMixin:
         "max": Theme.TROPHY,
     }
 
+    def _event_name(self, key=None):
+        """Name of a type of event (default: the one being shown)."""
+        return t("event_" + (key or self.manager.event_type.key))
+
+    def _entry_text(self, method):
+        event_type = self.manager.event_type
+        if method == "gemme":
+            return t("entry_gems", n=self._num(event_type.gem_cost))
+        return t("entry_gold", n=self._num(event_type.gold_cost))
+
     @staticmethod
     def _shorten(text, maximum):
         return text if len(text) <= maximum else text[:maximum - 1].rstrip() + "…"
@@ -68,7 +78,7 @@ class FormattingMixin:
     def _table_row(self, first_cell, wins, losses, method, deck=None, date=None, uncertain=False):
         """History row: the color comes from the economic balance, not from the number of wins alone."""
         b = self.manager.economy.event_balance(wins, method, date)
-        entry = t("gold_2500") if b["method"] == "oro" else t("gems_375")
+        entry = self._entry_text(b["method"])
         color = self.OUTCOME_COLORS[b["outcome"]]
 
         def reward(value, reward_color):

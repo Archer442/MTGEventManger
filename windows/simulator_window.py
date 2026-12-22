@@ -87,7 +87,7 @@ class SimulatorWindowMixin:
 
     def _open_simulation_dialog(self):
         """Monte Carlo simulator that automatically reinvests the gems."""
-        sim = ui.Window(self.root, self.anim, t("sim_title"), modal=False)
+        sim = ui.Window(self.root, self.anim, t("sim_title", event=self._event_name()), modal=False)
         sim.minsize(px(880), px(560))
         body = tk.Frame(sim, bg=Theme.BACKGROUND, padx=px(20), pady=px(18))
         body.pack(fill=tk.BOTH, expand=True)
