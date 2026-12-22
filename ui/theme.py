@@ -68,6 +68,27 @@ def font(size, bold=False):
     return _families["text"], -px(size)
 
 
+@lru_cache(maxsize=32)
+def _measuring_font(font_spec):
+    return tkfont.Font(font=font_spec)
+
+
+@lru_cache(maxsize=4096)
+def fit_text(text, width, font_spec):
+    """The text if it fits in `width` pixels, otherwise its beginning followed by "…"."""
+    measure = _measuring_font(font_spec).measure
+    if measure(text) <= width:
+        return text
+    fits, too_long = 0, len(text)
+    while too_long - fits > 1:
+        middle = (fits + too_long) // 2
+        if measure(text[:middle].rstrip() + "…") <= width:
+            fits = middle
+        else:
+            too_long = middle
+    return text[:fits].rstrip() + "…"
+
+
 @lru_cache(maxsize=4096)
 def _rgb(color):
     return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)

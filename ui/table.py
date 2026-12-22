@@ -7,13 +7,14 @@ import tkinter.font as tkfont
 from ui.animation import bind_wheel, ease_out_cubic, linear
 from ui.controls import BaseCanvas
 from ui.drawing import RoundedRect
-from ui.theme import Theme, blend, font, px
+from ui.theme import Theme, blend, fit_text, font, px
 
 
 class Table(BaseCanvas):
     """Table with pixel scrolling. It only draws the visible rows, so it handles thousands of runs.
 
     Each row is a dictionary: {"cells": [(text, color), ...]}.
+    In the left-aligned columns of kind "text", a text wider than its column is cut with "…".
     The column of kind "score" uses bold.
     The column of kind "help" shows a small "?" next to the text, which calls on_help(index).
 """
@@ -36,6 +37,7 @@ class Table(BaseCanvas):
         self._last_time = 0.0
         self._slots = []
         self._col_x = []
+        self._max_widths = []  # room for the text of each column, None = never cut
         self._hover = None
         self._hover_y = 0.0
         self._hover_t = 0.0
@@ -305,11 +307,13 @@ class Table(BaseCanvas):
         m, total = px(14), sum(c[1] for c in self.columns)
         usable = e.width - 2 * m - px(16)
         self._col_x = []
+        self._max_widths = []
         x = m
-        for (_t, weight, side_anchor, _kind), item in zip(self.columns, self._titles):
+        for (_t, weight, side_anchor, kind), item in zip(self.columns, self._titles):
             col_width = usable * weight / total
             xc = int(x if side_anchor == "w" else x + col_width)
             self._col_x.append(xc)
+            self._max_widths.append(int(col_width) - px(12) if (side_anchor, kind) == ("w", "text") else None)
             self.coords(item, xc, self.header // 2 - px(2))
             x += col_width
         self.coords(self._cover, 0, 0, e.width, self.header)
@@ -379,7 +383,9 @@ class Table(BaseCanvas):
                 self.coords(slot["help"][1], cx, yc)
             slot["y"] = y
         if is_new or slot["fade"] != fade:
-            for (text, color), item in zip(row["cells"], slot["texts"]):
+            for (text, color), item, width in zip(row["cells"], slot["texts"], self._max_widths):
+                if width is not None:
+                    text = fit_text(text, width, font(13))
                 self.itemconfigure(item, text=text, fill=blend(Theme.CARD, color, fade), state="normal")
             slot["fade"], slot["idx"], slot["shown"] = fade, i, True
             if "help" in slot:

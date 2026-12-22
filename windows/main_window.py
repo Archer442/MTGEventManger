@@ -274,7 +274,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         options = [(self.FILTER_ALL, t("filter_all_decks"))]
         for name in decks:
             if name:
-                options.append((name, self._shorten(name, 20)))
+                options.append((name, name))
             else:
                 options.append((self.FILTER_NO_DECK, t("filter_no_deck")))
         return options

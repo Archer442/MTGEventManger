@@ -6,7 +6,7 @@ import i18n
 from ui.animation import bind_wheel
 from ui.controls import BaseCanvas
 from ui.drawing import RoundedRect, flag
-from ui.theme import Theme, blend, font, px
+from ui.theme import Theme, blend, fit_text, font, px
 
 
 class Dropdown(BaseCanvas):
@@ -18,6 +18,7 @@ class Dropdown(BaseCanvas):
                  width=180, height=36, size=13):
         self._width = self._popup_width = px(width)
         self._height = px(height)
+        self._font = font(size, True)
         super().__init__(
             parent, anim, background, width=self._width, height=self._height,
             cursor="hand2", takefocus=1
@@ -33,8 +34,8 @@ class Dropdown(BaseCanvas):
         self._rect = RoundedRect(self, px(10), Theme.CONTROL, background, Theme.BORDER)
         self._rect.place_at(0, 0, self._width, self._height)
         self._text = self.create_text(
-            px(14), self._height // 2, text=self._label_for(value),
-            anchor="w", font=font(size, True), fill=Theme.TEXT
+            px(14), self._height // 2, text=self._fitted_label(value),
+            anchor="w", font=self._font, fill=Theme.TEXT
         )
         cx, cy = self._width - px(16), self._height // 2
         self._arrow = self.create_polygon(
@@ -52,6 +53,10 @@ class Dropdown(BaseCanvas):
 
     def _label_for(self, value):
         return next((t for v, t in self.options if v == value), self.options[0][1] if self.options else "")
+
+    def _fitted_label(self, value):
+        """Label cut before the arrow if it is too long."""
+        return fit_text(self._label_for(value), self._width - px(14) - px(28), self._font)
 
     def _animate_to(self, field, target, duration):
         initial = getattr(self, field)
@@ -78,10 +83,12 @@ class Dropdown(BaseCanvas):
         self._show_value()
 
     def _show_value(self):
-        self.itemconfigure(self._text, text=self._label_for(self.value))
+        self.itemconfigure(self._text, text=self._fitted_label(self.value))
 
     def _draw_item(self, canvas, value, text, y, selected):
-        canvas.create_text(px(8), y, text=text, anchor="w", font=font(13, selected),
+        item_font = font(13, selected)
+        text = fit_text(text, self._popup_width - 2 * px(6) - 2 * px(8), item_font)
+        canvas.create_text(px(8), y, text=text, anchor="w", font=item_font,
                          fill=Theme.GOLD if selected else Theme.TEXT)
 
     def _toggle_popup(self, _e=None):

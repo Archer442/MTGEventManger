@@ -52,7 +52,7 @@ class DeckSummaryMixin:
             wr_color = self._wr_color(g["wr"], threshold)
             vs = g["vs_shop"]
             rows.append({"v": 0, "s": 0, "cells": [
-                (self._shorten(g["deck"], 34), Theme.TEXT) if g["deck"] else (t("decks_no_deck"), Theme.TEXT_3),
+                (g["deck"], Theme.TEXT) if g["deck"] else (t("decks_no_deck"), Theme.TEXT_3),
                 (str(g["run"]), Theme.TEXT),
                 (f"{g['wins']}{l_w} – {g['losses']}{l_l}", Theme.TEXT_2),
                 (f"{g['wr']:.1f}%", wr_color),

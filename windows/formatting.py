@@ -16,7 +16,7 @@ class FormattingMixin:
     }
 
     @staticmethod
-    def _shorten(text, maximum=26):
+    def _shorten(text, maximum):
         return text if len(text) <= maximum else text[:maximum - 1].rstrip() + "…"
 
     @staticmethod
@@ -85,5 +85,5 @@ class FormattingMixin:
             reward(b["pip"], Theme.PIP),
         ]
         if deck is not None:
-            cells.insert(3, (self._shorten(deck), Theme.TEXT) if deck else ("–", Theme.TEXT_3))
+            cells.insert(3, (deck, Theme.TEXT) if deck else ("–", Theme.TEXT_3))
         return {"v": wins, "s": losses, "color": color, "cells": cells}
