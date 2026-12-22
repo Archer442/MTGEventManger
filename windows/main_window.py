@@ -232,7 +232,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             history_card, self.anim, self._columns(),
             empty=t("table_empty"),
             on_change=self._on_selection, on_double=self._edit_selected, on_delete=self._delete_selected,
-            on_help=lambda i: self._explain_event(self.events[i])
+            on_help=lambda i: self._explain_event(self.events[i]), on_check=self._toggle_aside
         )
         self.table.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=(0, px(10)))
         self.toast = ui.Toast(history_card, self.anim)
@@ -253,7 +253,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             (t("col_balance"), 0.9, "w", "help"),
             (t("col_deck"), 1.8, "w", "text"),
             (t("col_entry"), 1.1, "w", "text"),
-            (t("col_gems"), 0.7, "e", "text"),
+            (t("col_gems"), 0.7, "e", "check" if with_deck else "text"),
             (t("col_packs"), 0.7, "e", "text"),
             (t("col_pip"), 0.7, "e", "text"),
         ]
@@ -373,7 +373,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             [
                 self._table_row(
                     ev["date"], ev["wins"], ev["losses"], ev["method"], deck=ev["deck"],
-                    date=ev["date"], uncertain=ev["uncertain"]
+                    date=ev["date"], uncertain=ev["uncertain"], aside=ev["aside"]
                 ) for ev in self.events
             ],
             cascade=cascade,
@@ -399,6 +399,19 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             self.row_actions.pack(side=tk.RIGHT)
             self.edit_btn.fade_in()
             self.delete_btn.fade_in()
+
+    def _toggle_aside(self, index):
+        """Keep the gems won in a run out of the balance, or put them back."""
+        event = self.events[index]
+        aside = not event["aside"]
+        try:
+            with DATA_LOCK:
+                self.manager.set_aside(event["file"], event["index"], aside)
+        except OSError as error:
+            self._show_popup(self.root, t("save_error_title"), str(error), kind="error")
+            return
+        self.refresh_ui(keep_selection=True)
+        self.toast.show(t("toast_aside" if aside else "toast_not_aside"), Theme.GEM)
 
     def _edit_selected(self):
         event = self._selected_event()

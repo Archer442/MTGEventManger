@@ -163,13 +163,15 @@ class EventManager(StorageMixin, LogImportMixin, GemMovementsMixin):
             per_deck=self.deck_filter is not None)
 
     def overall_gem_balance(self):
-        """Gems won minus gems spent over ALL the months and ALL the events, plus the manual movements:
+        """Gems won minus gems spent over ALL the months and ALL the events, plus the manual movements.
+        The gems set aside do not count, but the entries paid with gems always do: those were really spent.
         MTGA has a single gem wallet, which does not reset when a month starts."""
         balance = sum(movement["amount"] for movement in self.read_gem_movements())
         for path in self._month_files():
             for ev in self.read_events_file(path):
                 economy = self.economies[ev["event"]]
-                balance += economy.get_event_reward(ev["wins"], ev["date"])[0]
+                if not ev["aside"]:
+                    balance += economy.get_event_reward(ev["wins"], ev["date"])[0]
                 if ev["method"] == "gemme":
                     balance -= economy.event_type.gem_cost
         return balance

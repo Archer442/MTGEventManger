@@ -50,8 +50,10 @@ class WithTempDirs(unittest.TestCase):
             METHODS_FILE=os.path.join(folder.name, "app_files", "entry_methods.json"), MTGA_LOG_PATH=self.log,
             GEMS_FILE=os.path.join(folder.name, "app_files", "gem_movements.txt"),
             PREVIOUS_LOG_PATH=self.previous_log)
-        patches.start()
-        self.addCleanup(patches.stop)
+        config = mock.patch("settings.CONFIG_FILE", os.path.join(folder.name, "app_files", "config.json"))
+        for patch in (patches, config):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.m = EventManager()
         self.m.load_lifetime()
 
@@ -240,6 +242,41 @@ class TestEventTypes(WithTempDirs):
                          [(-3400, "December, pass"), (1600, "")])
         self.m.delete_gem_movement(movements[0]["index"])
         self.assertEqual(self.m.overall_gem_balance(), 2100)
+
+    def test_gems_set_aside(self):
+        self.write("10/12/2026;7;0;gemme?;Red\n11/12/2026;5;3;oro\n12/12/2026;7;1;gemme;;historic_bo1\n",
+                   self.m.month_file("10/12/2026"))
+        self.m.load_lifetime()
+        self.assertEqual(self.m.overall_gem_balance(), 125 + 400 + 125)
+        stats = (self.m.shop_comparison(), self.m.total_packs, self.m.total_wins)
+        for ev in self.m.get_event_history():
+            self.m.set_aside(ev["file"], ev["index"], True)
+        self.m.load_lifetime()
+        self.assertEqual(self.m.overall_gem_balance(), -375 + 0 + 125)  # the entry was spent anyway
+        self.assertEqual((self.m.shop_comparison(), self.m.total_packs, self.m.total_wins), stats)
+        with open(self.m.month_file("10/12/2026"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "10/12/2026;7;0;gemme?;Red;standard_bo1;aside\n"
+                                       "11/12/2026;5;3;oro;;standard_bo1;aside\n12/12/2026;7;1;gemme;;historic_bo1\n")
+        self.assertEqual(self.events()[1], ("10/12/2026", 7, 0, "gemme", True, "Red"))
+        ev = self.m.get_event_history()[1]
+        moved = self.m.update_event(ev["file"], ev["index"], 6, 3, "gemme", date="30/11/2026")
+        self.assertTrue(self.m.read_events_file(moved["file"])[0]["aside"])
+        self.m.set_aside(moved["file"], moved["index"], False)
+        with open(moved["file"], encoding="utf-8") as f:
+            self.assertEqual(f.read(), "30/11/2026;6;3;gemme;Red\n")
+
+    def test_new_runs_set_aside_only_for_the_chosen_event(self):
+        settings.save(aside_events=["historic_bo1", "unknown"])
+        self.write(log_time("20/12/2026") + course("s", 5, 3) + course("h", 7, 1, "Historic_Event_2026"))
+        self.m.sync_from_mtga_log()
+        saved = self.m.read_events_file(self.m.month_file("20/12/2026"))
+        self.assertEqual([(e["event"], e["aside"]) for e in saved], [("standard_bo1", False), ("historic_bo1", True)])
+
+    def test_deck_named_like_a_field(self):
+        for deck in ("aside", "historic_bo1"):
+            self.m.add_event(3, 3, "oro", "10/12/2026", deck)
+        self.assertEqual([(e["deck"], e["event"], e["aside"]) for e in self.m.get_event_history()],
+                         [("historic_bo1", "standard_bo1", False), ("aside", "standard_bo1", False)])
 
     def test_settings_keep_each_other(self):
         with mock.patch("settings.CONFIG_FILE", os.path.join(self.folder, "new", "config.json")):

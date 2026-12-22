@@ -75,7 +75,7 @@ class FormattingMixin:
         title = t("ex_h_" + b["outcome"])
         return f"★  {title}" if b["outcome"] == "max" else title
 
-    def _table_row(self, first_cell, wins, losses, method, deck=None, date=None, uncertain=False):
+    def _table_row(self, first_cell, wins, losses, method, deck=None, date=None, uncertain=False, aside=False):
         """History row: the color comes from the economic balance, not from the number of wins alone."""
         b = self.manager.economy.event_balance(wins, method, date)
         entry = self._entry_text(b["method"])
@@ -90,10 +90,10 @@ class FormattingMixin:
             (f"{wins} – {losses}  ★", Theme.TROPHY) if maximum else (f"{wins} – {losses}", Theme.TEXT),
             (self._balance_word(b), color),
             (entry + "  ?", Theme.ORANGE) if uncertain else (entry, Theme.TEXT_2),
-            reward(b["gems"], Theme.GEM),
+            reward(b["gems"], Theme.TEXT_3 if aside else Theme.GEM),
             reward(b["packs"], Theme.PACK),
             reward(b["pip"], Theme.PIP),
         ]
         if deck is not None:
             cells.insert(3, (deck, Theme.TEXT) if deck else ("–", Theme.TEXT_3))
-        return {"v": wins, "s": losses, "color": color, "cells": cells}
+        return {"v": wins, "s": losses, "color": color, "cells": cells, "checked": aside}

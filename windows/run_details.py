@@ -9,21 +9,25 @@ from ui import Theme, font, px
 class RunDetailsMixin:
     """Part of the main window: cost, rewards and balance of a single run."""
 
-    def _balance_text(self, b):
+    def _balance_text(self, b, aside=False):
         """Explanation in words of a single run, built from the actual numbers."""
         g, cost, packs = b["gems"], b["cost_eq"], b["packs"]
         recovered = round(g / cost * 100)
         sentences = []
         if b["method"] == "gemme":
             sentences.append(t("ex_gems_received", c=self._num(cost), g=self._num(g)))
-            if b["liquid_eq"] >= 0:
+            if aside:
+                sentences.append(t("ex_gems_aside", c=self._num(cost)))
+            elif b["liquid_eq"] >= 0:
                 sentences.append(t("ex_gems_surplus", a=self._num(b["liquid_eq"])))
             else:
                 sentences.append(t("ex_gems_short", m=self._num(-b["liquid_eq"])))
         else:
-            sentences.append(t("ex_gold_received", o=self._num(b["gold_cost"]), c=self._num(cost), g=self._num(g)))
-            sentences.append(t("ex_gold_enough" if g >= self.manager.event_type.gem_cost else "ex_gold_not_enough",
-                           c=self._num(self.manager.event_type.gem_cost)))
+            sentences.append(t("ex_gold_received_aside" if aside else "ex_gold_received",
+                               o=self._num(b["gold_cost"]), c=self._num(cost), g=self._num(g)))
+            if not aside:
+                sentences.append(t("ex_gold_enough" if g >= self.manager.event_type.gem_cost else "ex_gold_not_enough",
+                                   c=self._num(self.manager.event_type.gem_cost)))
             if b["liquid_eq"] >= 0:
                 sentences.append(t("ex_gold_even", g=self._num(g), o=self._num(b["gold_cost"])))
             else:
@@ -115,7 +119,7 @@ class RunDetailsMixin:
              sign_color(b["liquid_eq"]))
         entry(t("ex_net"), t("ex_net_value", s=self._signed(b["net_eq"])), sign_color(b["net_eq"]))
 
-        tk.Label(body, text=self._balance_text(b), bg=Theme.CARD, fg=Theme.TEXT, font=font(13),
+        tk.Label(body, text=self._balance_text(b, event.get("aside", False)), bg=Theme.CARD, fg=Theme.TEXT, font=font(13),
                  justify="left", wraplength=width, padx=0).pack(anchor="w", pady=(px(16), px(10)))
         tk.Label(body, text=t("ex_note"), bg=Theme.CARD, fg=Theme.TEXT_3, font=font(11),
                  justify="left", wraplength=width, padx=0).pack(anchor="w", pady=(0, px(16)))

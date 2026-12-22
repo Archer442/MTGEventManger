@@ -17,9 +17,12 @@ class Table(BaseCanvas):
     In the left-aligned columns of kind "text", a text wider than its column is cut with "…".
     The column of kind "score" uses bold.
     The column of kind "help" shows a small "?" next to the text, which calls on_help(index).
+    The column of kind "check" shows a checkbox after the text, which calls on_check(index); its state is
+    in the row, under "checked".
 """
 
-    def __init__(self, parent, anim, columns, empty, on_change=None, on_double=None, on_delete=None, on_help=None):
+    def __init__(self, parent, anim, columns, empty, on_change=None, on_double=None, on_delete=None, on_help=None,
+                 on_check=None):
         super().__init__(parent, anim, Theme.CARD, height=px(120), takefocus=1)
         self.columns = columns  # (title, weight, anchor, kind)
         self.rows = []
@@ -30,6 +33,9 @@ class Table(BaseCanvas):
         self.on_help = on_help
         self._help_col = next((i for i, c in enumerate(columns) if c[3] == "help"), None)
         self._hovered_help = None
+        self.on_check = on_check
+        self._check_col = next((i for i, c in enumerate(columns) if c[3] == "check"), None)
+        self._hovered_check = None
 
         self.row_h = px(40)
         self.header = px(34)
@@ -82,6 +88,7 @@ class Table(BaseCanvas):
         self.bind("<Escape>", lambda _e: self.select(None))
         self.bind("<Return>", lambda _e: self._activate(self.on_double))
         self.bind("<Delete>", lambda _e: self._activate(self.on_delete))
+        self.bind("<space>", lambda _e: self._toggle_check(self.selected))
         self.bind("<question>", lambda _e: self._open_help(self.selected))
 
     # ---------- data ----------
@@ -192,11 +199,13 @@ class Table(BaseCanvas):
         self._set_bar(e.x > self.winfo_width() - px(16))
         self._set_hover(self._row_at(e.x, e.y))
         self._set_hovered_help(self._help_at(e.x, e.y))
+        self._set_hovered_check(self._check_at(e.x, e.y))
 
     def _on_leave(self, _e):
         self._mouse = None
         self._set_hover(None)
         self._set_hovered_help(None)
+        self._set_hovered_check(None)
 
     # ---------- "?" button ----------
     def _help_center(self):
@@ -215,7 +224,7 @@ class Table(BaseCanvas):
         if i == self._hovered_help:
             return
         self._hovered_help = i
-        self.configure(cursor="hand2" if i is not None else "")
+        self._update_cursor()
         for slot in self._slots:
             self._recolor_help(slot)
 
@@ -233,6 +242,45 @@ class Table(BaseCanvas):
     def _open_help(self, i):
         if self.on_help is not None and i is not None and 0 <= i < len(self.rows):
             self.on_help(i)
+
+    def _update_cursor(self):
+        over_button = self._hovered_help is not None or self._hovered_check is not None
+        self.configure(cursor="hand2" if over_button else "")
+
+    # ---------- checkbox ----------
+    def _check_center(self):
+        return self._col_x[self._check_col] + px(18)
+
+    def _check_at(self, x, y):
+        """Row index if the pointer is on its checkbox."""
+        if self._check_col is None or not self._col_x or abs(x - self._check_center()) > px(14):
+            return None
+        return self._row_at(x, y)
+
+    def _set_hovered_check(self, i):
+        if i == self._hovered_check:
+            return
+        self._hovered_check = i
+        self._update_cursor()
+        for slot in self._slots:
+            self._recolor_check(slot)
+
+    def _recolor_check(self, slot):
+        if "check" not in slot or slot["idx"] is None:
+            return
+        box, tick = slot["check"]
+        fade = slot["fade"] or 0.0
+        checked = self.rows[slot["idx"]].get("checked")
+        on = slot["idx"] == self._hovered_check
+        border = Theme.GEM if checked else (Theme.TEXT_2 if on else "#3F4A60")
+        self.itemconfigure(box, outline=blend(Theme.CARD, border, fade),
+                           fill=blend(Theme.CARD, Theme.GEM, fade) if checked else "")
+        self.itemconfigure(tick, fill=Theme.INK, state="normal" if checked and fade > 0.5 else "hidden")
+
+    def _toggle_check(self, i):
+        if self.on_check is not None and i is not None and 0 <= i < len(self.rows):
+            self.on_check(i)
+        return "break"
 
     def _set_bar(self, active):
         target = 1.0 if active or self._drag_offset is not None else 0.0
@@ -275,6 +323,9 @@ class Table(BaseCanvas):
             return
         i = self._row_at(e.x, e.y)
         if i is not None:
+            if self._check_at(e.x, e.y) is not None:
+                self._toggle_check(i)
+                return
             self.select(i)
             if self._help_at(e.x, e.y) is not None:
                 self._open_help(i)
@@ -292,7 +343,9 @@ class Table(BaseCanvas):
             self._set_bar(e.x > self.winfo_width() - px(16))
 
     def _on_double_click(self, e):
-        if self._row_at(e.x, e.y) is not None:
+        if self._check_at(e.x, e.y) is not None:
+            self._toggle_check(self._check_at(e.x, e.y))  # second of two quick clicks
+        elif self._row_at(e.x, e.y) is not None:
             self._activate(self.on_double)
 
     def _move_selection(self, direction):
@@ -341,10 +394,15 @@ class Table(BaseCanvas):
                 self.create_oval(0, 0, 0, 0, width=max(1, px(1)), fill="", state="hidden"),
                 self.create_text(0, 0, text="?", font=font(11, True), state="hidden"),
             )
+        if self._check_col is not None:
+            slot["check"] = (
+                self.create_rectangle(0, 0, 0, 0, width=max(1, px(1)), state="hidden"),
+                self.create_line(0, 0, 0, 0, 0, 0, width=max(2, px(2)), state="hidden"),
+            )
         return slot
 
     def _slot_items(self, slot):
-        return slot["texts"] + list(slot.get("help", ()))
+        return slot["texts"] + list(slot.get("help", ())) + list(slot.get("check", ()))
 
     def _draw(self):
         if not self._col_x:
@@ -381,6 +439,10 @@ class Table(BaseCanvas):
                 cx, r = self._help_center(), px(8)
                 self.coords(slot["help"][0], cx - r, yc - r, cx + r, yc + r)
                 self.coords(slot["help"][1], cx, yc)
+            if "check" in slot:
+                cx, r = self._check_center(), px(7)
+                self.coords(slot["check"][0], cx - r, yc - r, cx + r, yc + r)
+                self.coords(slot["check"][1], cx - px(4), yc, cx - px(1), yc + px(3), cx + px(4), yc - px(3))
             slot["y"] = y
         if is_new or slot["fade"] != fade:
             for (text, color), item, width in zip(row["cells"], slot["texts"], self._max_widths):
@@ -392,6 +454,9 @@ class Table(BaseCanvas):
                 for item in slot["help"]:
                     self.itemconfigure(item, state="normal")
                 self._recolor_help(slot)
+            if "check" in slot:
+                self.itemconfigure(slot["check"][0], state="normal")
+                self._recolor_check(slot)
 
     def _draw_highlights(self):
         x, w = px(4), self.winfo_width() - px(20)
