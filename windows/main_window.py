@@ -2,10 +2,13 @@
 import os
 import tkinter as tk
 
+import error_log
 import i18n
 import paths
+import settings
 import ui
 import version
+from core.event_types import EVENT_TYPES
 from core.manager import EventManager
 from i18n import t
 from ui import Theme, font, px
@@ -13,6 +16,7 @@ from windows.cards import ShopCard, UpdateStrip, WinrateCard
 from windows.deck_summary import DeckSummaryMixin
 from windows.event_dialog import EventDialogMixin
 from windows.formatting import FormattingMixin
+from windows.gem_window import GemWindowMixin
 from windows.log_sync import DATA_LOCK, LogReader, LogSyncMixin
 from windows.run_details import RunDetailsMixin
 from windows.simulator_window import SimulatorWindowMixin
@@ -20,30 +24,35 @@ from windows.system import open_external
 
 
 class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMixin, DeckSummaryMixin,
-                   SimulatorWindowMixin):
+                   SimulatorWindowMixin, GemWindowMixin):
     """Main window: resources, analysis and run history."""
 
     def __init__(self, root):
         self.root = root
+        root.report_callback_exception = self._callback_error
         ui.initialize(root)
+        ui.collect_garbage_in_ui_thread(root)
         self.anim = ui.Animator(root)
         self._available_update = None  # (version, url) if there is a newer release on GitHub
-        self.root.title(self._title())
         self.root.configure(bg=Theme.BACKGROUND)
         self.root.attributes("-alpha", 0.0)
         w = min(px(1120), root.winfo_screenwidth() - px(40))
         h = min(px(740), root.winfo_screenheight() - px(100))
         x, y = (root.winfo_screenwidth() - w) // 2, max(0, (root.winfo_screenheight() - h) // 2 - px(30))
         self.root.geometry(f"{w}x{h}+{x}+{y}")
-        self.root.minsize(min(w, px(1040)), min(h, px(630)))
+        self.root.minsize(min(w, px(1060)), min(h, px(630)))
 
         self._set_window_icon()
 
         self.manager = EventManager()
+        saved_event = settings.load().get("event")
+        if saved_event in EVENT_TYPES:
+            self.manager.set_event_type(saved_event)
+        self.root.title(self._title())
         self.log_reader = LogReader()
         self.events = []
         self.gem_balance = 0
-        self.auto_log_on = True
+        self.auto_log_on = settings.load().get("auto_log") is not False
         self._log_timer = None
         self._reading_log = False
         self._manual_import_pending = False
@@ -59,9 +68,18 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         self._log_timer = self.root.after(2500, self._auto_log_tick)
         self.root.after(4000, self._check_for_updates)
 
-    @staticmethod
-    def _title():
-        return f"{t('app_title')}  v{version.VERSION}"
+    def _callback_error(self, _kind, error, _trace):
+        """An error in a button or in a timer: the app goes on, the details are in the error log."""
+        if isinstance(error, KeyboardInterrupt):
+            raise error
+        if error_log.record(error, "the interface"):
+            try:
+                self.toast.show(t("toast_error"), Theme.RED)
+            except (AttributeError, tk.TclError):
+                pass  # the window is not ready yet, or is closing
+
+    def _title(self):
+        return f"{t('window_title', event=self._event_name())}  v{version.VERSION}"
 
     def _check_for_updates(self):
         """Ask GitHub whether there is a new version; offline or on errors nothing is shown."""
@@ -129,9 +147,10 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         # --- Header ---
         top_bar = self.top_bar = tk.Frame(body, bg=Theme.BACKGROUND)
         top_bar.pack(fill=tk.X, pady=(0, px(16)))
-        tk.Label(
-            top_bar, text=t("header_title"), bg=Theme.BACKGROUND, fg=Theme.TEXT, font=font(22, True), padx=0
-        ).pack(side=tk.LEFT)
+        self.event_menu = ui.TitleDropdown(
+            top_bar, self.anim, [(key, self._event_name(key)) for key in EVENT_TYPES],
+            self.manager.event_type.key, command=self._change_event)
+        self.event_menu.pack(side=tk.LEFT)
         # Visible version: useful when someone reports a bug
         tk.Label(
             top_bar, text=f"v{version.VERSION}", bg=Theme.BACKGROUND, fg=Theme.TEXT_3, font=font(12), padx=0
@@ -142,12 +161,12 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             top_bar, self.anim, self._view_options(), active_view,
             command=self._change_view, width=150
         )
-        self.view_menu.pack(side=tk.LEFT, padx=(px(22), 0))
+        self.view_menu.pack(side=tk.LEFT, padx=(px(14), 0))
 
         # Deck filter: statistics and history of the chosen deck only (gems and entries stay account-wide)
         self.deck_menu = ui.Dropdown(
             top_bar, self.anim, self._deck_options(), self._filter_value(),
-            command=self._change_deck, width=200
+            command=self._change_deck, width=180
         )
         self.deck_menu.pack(side=tk.LEFT, padx=(px(10), 0))
         ui.IconButton(top_bar, self.anim, "folder", self._open_events_folder).pack(side=tk.LEFT, padx=(px(10), 0))
@@ -173,6 +192,13 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             ("packs", "packs", t("res_packs"), Theme.PACK),
             ("pip", "pip", t("res_pip"), Theme.PIP),
         ))
+        gems_tile = self.resources["gems"]
+        ui.add_tooltip(gems_tile, self._gems_hint)
+        # Gems spent or bought outside events
+        gems_button = ui.Button(
+            gems_tile, self.anim, "±", self._open_gem_window, background=Theme.CARD, height=28, size=14, margin=9)
+        gems_button.place(relx=1.0, x=-px(10), y=px(10), anchor="ne")  # above the title, which can be long
+        ui.add_tooltip(gems_button, t("hint_gems"))
 
         # --- Analysis ---
         analysis = tk.Frame(body, bg=Theme.BACKGROUND)
@@ -204,6 +230,11 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         ui.Switch(
             bar, self.anim, t("auto_log"), self.auto_log_on, self._set_auto_log
         ).pack(side=tk.RIGHT, padx=px(16))
+        # Applies to the event being shown: each one has its own choice
+        self.aside_switch = ui.Switch(
+            bar, self.anim, t("auto_aside"), self.manager.event_type.key in self.manager.events_kept_aside(),
+            self._set_auto_aside)
+        self.aside_switch.pack(side=tk.RIGHT)
 
         self.row_actions = tk.Frame(bar, bg=Theme.CARD)
         self.edit_btn = ui.Button(
@@ -221,10 +252,17 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             history_card, self.anim, self._columns(),
             empty=t("table_empty"),
             on_change=self._on_selection, on_double=self._edit_selected, on_delete=self._delete_selected,
-            on_help=lambda i: self._explain_event(self.events[i])
+            on_help=lambda i: self._explain_event(self.events[i]), on_check=self._toggle_aside,
+            check_hint=lambda checked: t("hint_not_aside" if checked else "hint_aside")
         )
         self.table.pack(fill=tk.BOTH, expand=True, padx=px(6), pady=(0, px(10)))
         self.toast = ui.Toast(history_card, self.anim)
+
+    def _gems_hint(self):
+        """The number is not the balance of the MTGA account: say what it means."""
+        if self.gem_balance < 0:
+            return t("hint_event_gems_negative", n=self._num(self.gem_balance))
+        return t("hint_event_gems")
 
     def _create_tiles(self, strip, definitions):
         tiles = {}
@@ -242,7 +280,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             (t("col_balance"), 0.9, "w", "help"),
             (t("col_deck"), 1.8, "w", "text"),
             (t("col_entry"), 1.1, "w", "text"),
-            (t("col_gems"), 0.7, "e", "text"),
+            (t("col_gems"), 0.7, "e", "check" if with_deck else "text"),
             (t("col_packs"), 0.7, "e", "text"),
             (t("col_pip"), 0.7, "e", "text"),
         ]
@@ -255,6 +293,24 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             options.append((key, f"{i18n.month_name(month)} {year}"))
         options.append(("lifetime", t("lifetime")))
         return options
+
+    def _change_event(self, key):
+        """Show the runs of another type of event; gems and gem entries are shared by all of them."""
+        with DATA_LOCK:
+            self.manager.set_event_type(key)
+        settings.save(event=key)
+        self.event_menu.set_items(self.event_menu.options, key)
+        self.aside_switch.set_on(key in self.manager.events_kept_aside())
+        self.root.title(self._title())
+        self.refresh_ui(cascade=True)
+
+    def _set_auto_aside(self, enabled):
+        """Choose whether the next runs of the event being shown start with their gems set aside."""
+        event = self.manager.event_type.key
+        with DATA_LOCK:  # the log import reads this choice for every run it saves
+            others = [k for k in self.manager.events_kept_aside() if k != event]
+            settings.save(aside_events=others + [event] if enabled else others)
+        self.toast.show(t("toast_auto_aside" if enabled else "toast_no_auto_aside", event=self._event_name()), Theme.GEM)
 
     def _change_view(self, view):
         with DATA_LOCK:
@@ -321,7 +377,8 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         wr, event_wr = m.match_winrate(), m.event_winrate()
         threshold = m.simulator.breakeven_winrate()
         if m.total_events == 0:
-            wr_color = event_color = Theme.TEXT
+            wr = event_wr = None
+            wr_color = event_color = Theme.TEXT_3
         else:
             wr_color = self._wr_color(wr, threshold)
             event_color = Theme.GREEN if event_wr >= 50 else Theme.RED
@@ -346,6 +403,9 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
 
         with DATA_LOCK:
             self.events = m.get_event_history()
+            first_use = not self.events and not m.has_runs()
+        # Whoever has not recorded anything yet needs to know how to make the import work
+        self.table.set_empty_text(t("table_first_use" if first_use else "table_empty"))
         self.view_menu.set_items(self._view_options())
 
         self.count_label.configure(text=str(len(self.events)) if self.events else "")
@@ -353,7 +413,7 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
             [
                 self._table_row(
                     ev["date"], ev["wins"], ev["losses"], ev["method"], deck=ev["deck"],
-                    date=ev["date"], uncertain=ev["uncertain"]
+                    date=ev["date"], uncertain=ev["uncertain"], aside=ev["aside"]
                 ) for ev in self.events
             ],
             cascade=cascade,
@@ -376,9 +436,22 @@ class MTGAEventApp(FormattingMixin, LogSyncMixin, EventDialogMixin, RunDetailsMi
         if index is None:
             self.row_actions.pack_forget()
         elif not self.row_actions.winfo_manager():
-            self.row_actions.pack(side=tk.RIGHT)
+            self.row_actions.pack(side=tk.RIGHT, padx=(0, px(16)))
             self.edit_btn.fade_in()
             self.delete_btn.fade_in()
+
+    def _toggle_aside(self, index):
+        """Keep the gems won in a run out of the balance, or put them back."""
+        event = self.events[index]
+        aside = not event["aside"]
+        try:
+            with DATA_LOCK:
+                self.manager.set_aside(event["file"], event["index"], aside)
+        except OSError as error:
+            self._show_popup(self.root, t("save_error_title"), str(error), kind="error")
+            return
+        self.refresh_ui(keep_selection=True)
+        self.toast.show(t("toast_aside" if aside else "toast_not_aside"), Theme.GEM)
 
     def _edit_selected(self):
         event = self._selected_event()

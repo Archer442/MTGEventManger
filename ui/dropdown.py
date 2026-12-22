@@ -1,6 +1,7 @@
 """Dropdown menus."""
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 
 import i18n
 from ui.animation import bind_wheel
@@ -193,6 +194,34 @@ class Dropdown(BaseCanvas):
             except tk.TclError:
                 pass
             self._popup = None
+
+
+class TitleDropdown(Dropdown):
+    """Page title that opens a menu: only the text and an arrow, without the button behind."""
+
+    def __init__(self, parent, anim, options, value, command=None, size=22):
+        measuring_font = tkfont.Font(font=font(size, True))
+        widest = max(measuring_font.measure(text) for _v, text in options)
+        # As wide as the longest title: the controls next to it do not move when the choice changes
+        super().__init__(parent, anim, options, value, command, width=0, size=size)
+        self._width = widest + px(26)
+        self._popup_width = max(px(200), self._width)
+        self.configure(width=self._width)
+        self._rect.show(False)
+        self._show_value()
+
+    def _fitted_label(self, value):
+        return self._label_for(value)
+
+    def _show_value(self):
+        super()._show_value()
+        self.coords(self._text, 0, self._height // 2)
+        cx, cy = self.bbox(self._text)[2] + px(14), self._height // 2 + px(2)
+        self.coords(self._arrow, cx - px(6), cy - px(3), cx + px(6), cy - px(3), cx, cy + px(4))
+
+    def _recolor(self):
+        t = 1.0 if self._is_open or self.focus_get() is self else self._hover
+        self.itemconfigure(self._arrow, fill=blend(Theme.TEXT_2, Theme.GOLD, t))
 
 
 class LanguagePicker(Dropdown):

@@ -64,8 +64,10 @@ class EventDialogMixin:
                 body, text=text, bg=Theme.CARD, fg=Theme.TEXT_2, font=font(13), padx=0
             ).pack(anchor="w", pady=(px(above), px(6)))
 
-        tk.Label(body, text=title, bg=Theme.CARD, fg=Theme.TEXT, font=font(18, True), padx=0).pack(
-            anchor="w", pady=(0, px(16)))
+        tk.Label(body, text=title, bg=Theme.CARD, fg=Theme.TEXT, font=font(18, True), padx=0).pack(anchor="w")
+        # Which event the run goes to: the one chosen in the main window
+        tk.Label(body, text=self._event_name(), bg=Theme.CARD, fg=Theme.TEXT_2, font=font(13), padx=0).pack(
+            anchor="w", pady=(px(2), px(14)))
 
         max_wins, max_losses = self.manager.event_type.max_wins, self.manager.event_type.max_losses
 
@@ -123,7 +125,7 @@ class EventDialogMixin:
 
         label(t("dlg_entry"), 14)
         method_sel = ui.SegmentedControl(
-            body, self.anim, [("oro", t("gold_2500")), ("gemme", t("gems_375"))], default_method,
+            body, self.anim, [(m, self._entry_text(m)) for m in ("oro", "gemme")], default_method,
             change_method, background=Theme.CARD, width=130, colors={"oro": Theme.GOLD, "gemme": Theme.GEM}
         )
         method_sel.pack(anchor="w")
@@ -158,7 +160,7 @@ class EventDialogMixin:
                 outcome_label.configure(text="")
                 return
             b = self.manager.economy.event_balance(wins_sel.value, method_sel.value, date_var.get().strip())
-            parts = [f"{b["gems"]} {t('dlg_gems')}"]
+            parts = [f"{b['gems']} {t('dlg_gems')}"]
             if b["packs"]:
                 parts.append(self._packs_text(b["packs"]))
             if b["pip"]:
@@ -166,7 +168,8 @@ class EventDialogMixin:
             reward_label.configure(text=t("dlg_reward", parts=", ".join(parts)), fg=Theme.TEXT)
             color = self.OUTCOME_COLORS[b["outcome"]]
             balance_label.configure(text=t("dlg_balance", s=self._balance_word(b)), fg=color)
-            outcome_label.configure(text=self._balance_title(b), fg=color)
+            # For a plain loss it would only repeat the word above
+            outcome_label.configure(text="" if b["outcome"] == "loss" else self._balance_title(b), fg=color)
 
         def save(_event=None):
             if dialog.closing:
@@ -184,7 +187,7 @@ class EventDialogMixin:
             if not is_edit and method == "gemme" and self.gem_balance < self.manager.event_type.gem_cost:
                 if not self._show_popup(
                     dialog, t("dlg_balance_title"),
-                    t("dlg_balance_msg", g=self.gem_balance),
+                    t("dlg_balance_msg", g=ui.format_number(self.gem_balance), c=self._num(self.manager.event_type.gem_cost)),
                     kind="warning", ask_confirm=True, confirm_text=t("btn_record")
                 ):
                     return

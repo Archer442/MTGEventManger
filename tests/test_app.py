@@ -4,6 +4,8 @@ import os
 import re
 import sys
 import tempfile
+import threading
+import tkinter as tk
 import unittest
 from dataclasses import replace
 from datetime import datetime
@@ -12,18 +14,25 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+import error_log
 import i18n
 import paths
+import settings
+import ui
+import version
 from core import migration
 from core.economy import Economy
-from core.event_types import STANDARD_BO1
+from core.event_types import STANDARD_BO1, event_type_from_log
 from core.manager import EventManager
 from core.simulator import Simulator
+from windows.formatting import FormattingMixin
+from windows.log_sync import LogSyncMixin
+from windows.main_window import MTGAEventApp
 
 
-def course(uid, wins, losses, **extra):
+def course(uid, wins, losses, event_name="Constructed_Event_2026", **extra):
     return json.dumps({"Courses": [{
-        "CourseId": uid, "InternalEventName": "Constructed_Event_2026", "CurrentModule": "ClaimPrize",
+        "CourseId": uid, "InternalEventName": event_name, "CurrentModule": "ClaimPrize",
         "CurrentWins": wins, "CurrentLosses": losses, **extra}]}) + "\n"
 
 
@@ -47,9 +56,12 @@ class WithTempDirs(unittest.TestCase):
         patches = mock.patch.multiple(
             EventManager, EVENTS_DIR=events, IMPORTED_FILE=os.path.join(folder.name, "app_files", "imported_runs.txt"),
             METHODS_FILE=os.path.join(folder.name, "app_files", "entry_methods.json"), MTGA_LOG_PATH=self.log,
+            GEMS_FILE=os.path.join(folder.name, "app_files", "gem_movements.txt"),
             PREVIOUS_LOG_PATH=self.previous_log)
-        patches.start()
-        self.addCleanup(patches.stop)
+        config = mock.patch("settings.CONFIG_FILE", os.path.join(folder.name, "app_files", "config.json"))
+        for patch in (patches, config):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.m = EventManager()
         self.m.load_lifetime()
 
@@ -62,7 +74,92 @@ class WithTempDirs(unittest.TestCase):
                 for e in self.m.get_event_history()]
 
 
+class TestErrorLog(WithTempDirs):
+    def setUp(self):
+        super().setUp()
+        self.file = os.path.join(self.folder, "app_files", "errors.log")
+        for patch in (mock.patch("error_log.ERROR_FILE", self.file), mock.patch("error_log._last_error", None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_saves_the_traceback_once(self):
+        def fail():
+            try:
+                raise ValueError("broken “run”")
+            except ValueError as e:
+                return error_log.record(e, "a test")
+        self.assertEqual([fail() for _ in range(3)], [True, False, False])
+        with open(self.file, encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count("ValueError: broken “run”"), 1)
+        self.assertIn("in fail", text)
+
+    def test_unwritable_folder_does_not_stop_the_app(self):
+        with mock.patch("error_log._write", side_effect=OSError("disk full")):
+            error_log.record(ValueError("x"), "a test")
+
+    def test_keeps_only_the_recent_part(self):
+        error_log._write("old" + "x" * error_log.MAX_SIZE + "recent")
+        error_log._trim()
+        self.assertLessEqual(os.path.getsize(self.file), error_log.MAX_SIZE // 2)
+        with open(self.file, encoding="utf-8") as f:
+            self.assertTrue(f.read().endswith("recent"))
+
+
+class TestSource(unittest.TestCase):
+    def test_every_file_compiles(self):
+        """The Linux build uses Python 3.10: newer syntax in a window would stop the app there."""
+        for folder in ("", "core", "ui", "windows"):
+            for name in os.listdir(os.path.join(ROOT, folder)):
+                if name.endswith(".py"):
+                    path = os.path.join(ROOT, folder, name)
+                    with open(path, encoding="utf-8") as f:
+                        compile(f.read(), path, "exec")
+
+
+    def test_changelog_describes_this_version(self):
+        """The release notes are taken from there."""
+        with open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8") as f:
+            self.assertRegex(f.read(), rf"(?m)^## {re.escape(version.VERSION)} ")
+
+
 class TestLog(WithTempDirs):
+    def test_detailed_logs_turned_off(self):
+        """MTGA lists the courses even with the option off, but not the runs: its own line is what counts."""
+        courses = log_time("20/12/2026") + course("a", 1, 0, "Play")
+        self.write("DETAILED LOGS: DISABLED\n" + courses)
+        self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["status"], "logs_disabled")
+        self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["status"], "nothing_new")  # told only once
+        self.assertEqual(self.m.sync_from_mtga_log()["status"], "logs_disabled")
+        self.write("DETAILED LOGS: ENABLED\n" + courses)
+        self.assertEqual(self.m.sync_from_mtga_log()["status"], "nothing_new")
+
+    def test_detailed_logs_line_written_after_the_first_read(self):
+        self.write("Mono path\n")
+        self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["status"], "nothing_new")
+        self.write("DETAILED LOGS: DISABLED\n", mode="a")
+        self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["status"], "logs_disabled")
+
+    def test_automatic_import_warns_about_detailed_logs(self):
+        window = mock.Mock(spec=["toast", "_last_log_error"])
+        LogSyncMixin._auto_log_done(window, {"status": "logs_disabled", "imported": 0, "message": ""})
+        self.assertEqual(window.toast.show.call_args.args[0], i18n.t("toast_logs_disabled"))
+
+    def test_new_session_longer_than_the_part_already_read(self):
+        """Windows gives the recreated Player.log the creation time of the old one."""
+        real_stat = os.stat
+
+        def same_creation_time(path):
+            stat = real_stat(path)
+            return mock.Mock(st_size=stat.st_size, st_ino=stat.st_ino, st_ctime=1.0)
+
+        self.write(log_time("20/12/2026") + "x" * 2000 + "\n")
+        with mock.patch("core.log_import.os.stat", same_creation_time), mock.patch("core.log_import.os.name", "nt"):
+            self.m.sync_from_mtga_log(only_new=True)
+            os.rename(self.log, self.previous_log)
+            self.write(log_time("20/12/2026") + course("a", 5, 3) + "y\n" * 3000)
+            self.assertEqual(self.m.sync_from_mtga_log(only_new=True)["imported"], 1)
+
     def test_imports_only_once(self):
         self.write(log_time("20/12/2026") + payment("a", gems=True)
                     + course("a", 5, 3, CourseDeckSummary={"Name": "Mono; Red"}))
@@ -125,6 +222,27 @@ class TestLog(WithTempDirs):
         self.m.sync_from_mtga_log(only_new=True)
         self.assertEqual(len(self.events()), 1)
 
+    def test_each_run_goes_to_its_event(self):
+        self.write(log_time("20/12/2026") + payment("s") + payment("h", gems=True) + payment("p")
+                   + course("s", 5, 3) + course("h", 7, 1, "Historic_Event_2026", CourseDeckSummary={"Name": "Elves"})
+                   + course("p", 2, 3, "Explorer_Event_2026") + course("t", 5, 0, "Traditional_Historic_Event"))
+        details = self.m.sync_from_mtga_log()["details"]
+        self.assertEqual([d["event"] for d in details], ["standard_bo1", "historic_bo1", "pioneer_bo1"])
+        self.assertEqual(self.events(), [("20/12/2026", 5, 3, "oro", False, "")])
+        self.m.set_event_type("historic_bo1")
+        self.assertEqual(self.events(), [("20/12/2026", 7, 1, "gemme", False, "Elves")])
+        self.m.set_event_type("pioneer_bo1")
+        self.assertEqual(self.events(), [("20/12/2026", 2, 3, "oro", False, "")])
+
+    def test_entry_request_of_another_event(self):
+        """The currency asked for Historic must not end up on the Standard run played meanwhile."""
+        request = json.dumps({"EventName": "Historic_Event_2026", "EntryCurrencyType": "Gem"}) + "\n"
+        self.write(log_time("20/12/2026") + payment("s") + course("s", 1, 1) + request
+                   + course("h", 0, 0, "Historic_Event_2026") + course("s", 3, 3) + course("h", 4, 3, "Historic_Event_2026"))
+        details = self.m.sync_from_mtga_log()["details"]
+        self.assertEqual([(d["uid"], d["method"], d["uncertain"]) for d in details],
+                         [("s", "oro", False), ("h", "gemme", False)])
+
     def test_sample_log(self):
         self.m.sync_from_mtga_log(os.path.join(ROOT, "tests", "sample_log", "Player.log"))
         self.assertEqual([e[1:4] for e in self.events()], [(2, 3, "oro"), (7, 1, "gemme"), (5, 3, "oro")])
@@ -167,6 +285,112 @@ class TestStorage(WithTempDirs):
         self.assertEqual(vs, {"Gold": -7.0, "Gems": 1.2})
         self.m.set_deck_filter("Gold")
         self.assertEqual(self.m.shop_comparison()["difference"], -7.0)
+
+
+class TestEventTypes(WithTempDirs):
+    def test_event_written_only_when_not_standard(self):
+        self.m.add_event(3, 3, "oro", "10/12/2026", "Red")
+        self.m.add_event(4, 3, "gemme", "11/12/2026", event="historic_bo1")
+        self.m.add_event(5, 3, "oro", "12/12/2026", "Elves", event="pioneer_bo1")
+        with open(self.m.month_file("10/12/2026"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "10/12/2026;3;3;oro;Red\n11/12/2026;4;3;gemme;;historic_bo1\n"
+                                       "12/12/2026;5;3;oro;Elves;pioneer_bo1\n")
+        self.assertEqual((self.m.total_events, self.m.list_decks()), (1, ["Red"]))
+
+    def test_editing_keeps_the_event(self):
+        self.m.set_event_type("historic_bo1")
+        self.m.add_event(3, 3, "oro", "10/12/2026", "Elves")
+        for date in ("11/12/2026", "30/11/2026"):  # same month, then another one
+            ev = self.m.get_event_history()[0]
+            self.m.update_event(ev["file"], ev["index"], 4, 3, "gemme", date=date)
+            self.assertEqual(self.events(), [(date, 4, 3, "gemme", False, "Elves")])
+        self.m.set_event_type("standard_bo1")
+        self.assertEqual(self.events(), [])
+
+    def test_changing_event_clears_the_deck_filter(self):
+        self.m.add_event(3, 3, "oro", "10/12/2026", "Red")
+        self.m.add_event(7, 0, "oro", "10/12/2026", "Elves", event="historic_bo1")
+        self.m.set_deck_filter("Red")
+        self.m.set_event_type("historic_bo1")
+        self.assertEqual((self.m.deck_filter, self.m.total_events, self.m.total_wins), (None, 1, 7))
+
+    def test_gems_are_shared_by_all_events(self):
+        self.m.add_event(7, 0, "oro", "10/12/2026")  # +500
+        self.m.add_event(0, 3, "gemme", "10/12/2026", event="historic_bo1")  # 25 - 375
+        for key in ("standard_bo1", "historic_bo1", "pioneer_bo1"):
+            self.m.set_event_type(key)
+            self.assertEqual(self.m.overall_gem_balance(), 150)
+
+    def test_manual_gem_movements(self):
+        self.m.add_event(7, 0, "oro", "10/12/2026")
+        before = (self.m.shop_comparison(), self.m.total_packs, self.m.gem_balance)
+        self.m.add_gem_movement(-3400, "December; pass")
+        self.m.add_gem_movement(1600)
+        self.assertEqual(self.m.overall_gem_balance(), 500 - 3400 + 1600)
+        self.m._reload_active_view()
+        self.assertEqual((self.m.shop_comparison(), self.m.total_packs, self.m.gem_balance), before)
+        self.write("damaged line\n", self.m.GEMS_FILE, mode="a")
+        movements = self.m.read_gem_movements()
+        self.assertEqual([(m["amount"], m["note"]) for m in movements],
+                         [(-3400, "December, pass"), (1600, "")])
+        self.m.delete_gem_movement(movements[0]["index"])
+        self.assertEqual(self.m.overall_gem_balance(), 2100)
+
+    def test_gems_set_aside(self):
+        self.write("10/12/2026;7;0;gemme?;Red\n11/12/2026;5;3;oro\n12/12/2026;7;1;gemme;;historic_bo1\n",
+                   self.m.month_file("10/12/2026"))
+        self.m.load_lifetime()
+        self.assertEqual(self.m.overall_gem_balance(), 125 + 400 + 125)
+        stats = (self.m.shop_comparison(), self.m.total_packs, self.m.total_wins)
+        for ev in self.m.get_event_history():
+            self.m.set_aside(ev["file"], ev["index"], True)
+        self.m.load_lifetime()
+        self.assertEqual(self.m.overall_gem_balance(), -375 + 0 + 125)  # the entry was spent anyway
+        self.assertEqual((self.m.shop_comparison(), self.m.total_packs, self.m.total_wins), stats)
+        with open(self.m.month_file("10/12/2026"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "10/12/2026;7;0;gemme?;Red;standard_bo1;aside\n"
+                                       "11/12/2026;5;3;oro;;standard_bo1;aside\n12/12/2026;7;1;gemme;;historic_bo1\n")
+        self.assertEqual(self.events()[1], ("10/12/2026", 7, 0, "gemme", True, "Red"))
+        ev = self.m.get_event_history()[1]
+        moved = self.m.update_event(ev["file"], ev["index"], 6, 3, "gemme", date="30/11/2026")
+        self.assertTrue(self.m.read_events_file(moved["file"])[0]["aside"])
+        self.m.set_aside(moved["file"], moved["index"], False)
+        with open(moved["file"], encoding="utf-8") as f:
+            self.assertEqual(f.read(), "30/11/2026;6;3;gemme;Red\n")
+
+    def test_new_runs_set_aside_only_for_the_chosen_event(self):
+        settings.save(aside_events=["historic_bo1", "unknown"])
+        self.write(log_time("20/12/2026") + course("s", 5, 3) + course("h", 7, 1, "Historic_Event_2026"))
+        self.m.sync_from_mtga_log()
+        saved = self.m.read_events_file(self.m.month_file("20/12/2026"))
+        self.assertEqual([(e["event"], e["aside"]) for e in saved], [("standard_bo1", False), ("historic_bo1", True)])
+
+    def test_deck_named_like_a_field(self):
+        for deck in ("aside", "historic_bo1"):
+            self.m.add_event(3, 3, "oro", "10/12/2026", deck)
+        self.assertEqual([(e["deck"], e["event"], e["aside"]) for e in self.m.get_event_history()],
+                         [("historic_bo1", "standard_bo1", False), ("aside", "standard_bo1", False)])
+
+    def test_settings_keep_each_other(self):
+        with mock.patch("settings.CONFIG_FILE", os.path.join(self.folder, "new", "config.json")):
+            self.assertEqual(settings.load(), {})
+            settings.save(lang="it")
+            settings.save(event="historic_bo1")
+            self.assertEqual(settings.load(), {"lang": "it", "event": "historic_bo1"})
+
+
+    def test_unreadable_settings_are_not_overwritten(self):
+        settings.save(lang="it", auto_log=False)
+        real_open = open
+
+        def in_use(file, mode="r", *args, **kwargs):
+            if file == settings.CONFIG_FILE and mode == "r":
+                raise PermissionError("in use")
+            return real_open(file, mode, *args, **kwargs)
+
+        with mock.patch("builtins.open", in_use):
+            settings.save(event="pioneer_bo1")
+        self.assertEqual(settings.load(), {"lang": "it", "auto_log": False})
 
 
 class TestMigration(WithTempDirs):
@@ -252,6 +476,13 @@ class TestMath(unittest.TestCase):
         for name, expected in (("Constructed_Event_2026", True), ("Trad_Constructed_Event_2026", False),
                                ("Constructed_BestOf3", False), ("Historic_Constructed_Event", False), (None, False)):
             self.assertEqual(STANDARD_BO1.matches(name), expected, name)
+        for name, key in (("Constructed_Event_2026", "standard_bo1"), ("Historic_Event", "historic_bo1"),
+                          ("Historic_Event_2026", "historic_bo1"), ("Pioneer_Event_2026", "pioneer_bo1"),
+                          ("Explorer_Event_2026", "pioneer_bo1"), ("Traditional_Explorer_Event_2026", None),
+                          ("Traditional_Historic_Event", None), ("Historic_Play", None), ("Explorer_Play", None),
+                          ("Historic_Ladder", None), ("Alchemy_Event_2026", None), ("QuickDraft_ECL_20261201", None)):
+            found = event_type_from_log(name)
+            self.assertEqual(found and found.key, key, name)
 
     def test_probabilities_and_threshold(self):
         for p in range(101):
@@ -263,6 +494,61 @@ class TestMath(unittest.TestCase):
         self.assertEqual(self.sim.simulate_events(50, starting_gold=10000, average_cycles=20)["interrupted_cycles"], 0)
         self.assertEqual(self.sim.simulate_events(100, starting_gold=2500, average_cycles=3)["interrupted_cycles"], 3)
         self.assertEqual(self.sim.simulate_events(100, num_events=10, average_cycles=3)["interrupted_cycles"], 0)
+
+
+class TestInterface(WithTempDirs):
+    def test_only_the_ui_thread_collects_garbage(self):
+        """Closed windows deleted by the import thread, while it holds the data lock, froze the app."""
+        import gc
+        self.addCleanup(gc.enable)
+        deleted_by = []
+
+        class ClosedWindow:
+            def __init__(self):
+                self.itself = self
+
+            def __del__(self):
+                deleted_by.append(threading.current_thread())
+
+        root = mock.Mock()
+        ui.collect_garbage_in_ui_thread(root)
+        ClosedWindow()
+        worker = threading.Thread(target=lambda: [[] for _ in range(100_000)] and None)
+        worker.start()
+        worker.join()
+        self.assertEqual(deleted_by, [])
+        root.after.call_args.args[1]()  # the timer of the UI
+        self.assertEqual(deleted_by, [threading.main_thread()])
+
+    def test_percentages_follow_the_language(self):
+        for language, text in (("en", "87.5%"), ("it", "87,5%")):
+            with mock.patch("i18n._current_language", language):
+                self.assertEqual(FormattingMixin._pct(87.5), text)
+
+    def test_every_window_opens(self):
+        try:
+            root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(str(error))
+        errors = []
+        with mock.patch("error_log.record", lambda error, where: errors.append((where, error))):
+            app = MTGAEventApp(root)
+            app.anim.reduced = True
+            self.addCleanup(root.destroy)
+            app.manager.add_event(5, 3, "gemme", deck="Red")
+            app.refresh_ui()
+            for open_window in (
+                    app._open_event_dialog, lambda: app._open_event_dialog(app.events[0]), app._open_gem_window,
+                    app._open_deck_summary, app._open_simulation_dialog, lambda: app._explain_event(app.events[0]),
+                    *(lambda wr=wr: app._open_winrate_table(root, wr)
+                      for wr in (None, 55.5, float("nan"), float("inf")))):
+                open_window()
+                root.update()
+                window = root.winfo_children()[-1]
+                self.assertIsInstance(window, ui.Window)
+                window.close()
+                root.update()
+        self.assertEqual(errors, [])
 
 
 class TestTextsAndPaths(WithTempDirs):

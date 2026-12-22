@@ -1,6 +1,8 @@
 """Import from the MTGA log, automatic and manual."""
 import threading
 
+import error_log
+import settings
 import ui
 from core.manager import EventManager
 from i18n import t
@@ -27,6 +29,7 @@ class LogSyncMixin:
 
     def _set_auto_log(self, enabled):
         self.auto_log_on = enabled
+        settings.save(auto_log=enabled)
         if self._log_timer:
             self.root.after_cancel(self._log_timer)
             self._log_timer = None
@@ -46,6 +49,8 @@ class LogSyncMixin:
         if error and error != self._last_log_error:  # the check runs every 5 s: one notice per error is enough
             self.toast.show(t("toast_log_error", error=self._shorten(error, 80)), Theme.RED)
         self._last_log_error = error
+        if result["status"] == "logs_disabled":
+            self.toast.show(t("toast_logs_disabled"), Theme.ORANGE, duration=12000)
         if result["imported"] > 0:
             self._notify_imported(result)
 
@@ -54,7 +59,9 @@ class LogSyncMixin:
         if uncertain_count:
             self.toast.show(t("toast_uncertain", n=result["imported"], i=uncertain_count), Theme.ORANGE)
         else:
-            self.toast.show(t("toast_imported", n=result["imported"]))
+            # The runs may belong to an event that is not the one being shown
+            events = dict.fromkeys(d["event"] for d in result["details"])
+            self.toast.show(t("toast_imported", n=result["imported"], events=", ".join(map(self._event_name, events))))
 
     def _import_log_manually(self):
         if self._manual_import_pending:
@@ -93,6 +100,7 @@ class LogSyncMixin:
         def finished(result, error):
             self._reading_log = False
             if error is not None:
+                error_log.record(error, "the log import")
                 result = {"status": "error", "imported": 0, "message": str(error)}
             # Even after an error: some runs may have been saved before it happened
             if result["imported"] > 0 or error is not None:

@@ -21,7 +21,7 @@ class DeckSummaryMixin:
         view = "lifetime" if self.manager.mode == "lifetime" else self.manager.selected_month
         period = dict(self._view_options()).get(view, "")
         tk.Label(
-            body, text=f"{t('decks_title')} · {period}", bg=Theme.BACKGROUND, fg=Theme.TEXT,
+            body, text=f"{t('decks_title')} · {self._event_name()} · {period}", bg=Theme.BACKGROUND, fg=Theme.TEXT,
             font=font(18, True), padx=0
         ).pack(anchor="w")
         tk.Label(
@@ -55,11 +55,11 @@ class DeckSummaryMixin:
                 (g["deck"], Theme.TEXT) if g["deck"] else (t("decks_no_deck"), Theme.TEXT_3),
                 (str(g["run"]), Theme.TEXT),
                 (f"{g['wins']}{l_w} – {g['losses']}{l_l}", Theme.TEXT_2),
-                (f"{g['wr']:.1f}%", wr_color),
-                (f"{g['event_wr']:.1f}%", Theme.GREEN if g["event_wr"] >= 50 else Theme.RED),
+                (self._pct(g["wr"]), wr_color),
+                (self._pct(g["event_wr"]), Theme.GREEN if g["event_wr"] >= 50 else Theme.RED),
                 (str(g["packs"]), Theme.PACK),
                 (self._signed_dec(vs), Theme.GREEN if vs > 0 else (Theme.GOLD if vs == 0 else Theme.RED)),
-                (f"{'+' if g['net_gems'] > 0 else ''}{g['net_gems']}", Theme.GEM),
+                (self._signed(g["net_gems"]), Theme.GEM),
             ]})
         window.open(table, dimensions=(px(880), px(460)))
         table.set_rows(rows, cascade=True)

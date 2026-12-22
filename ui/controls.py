@@ -289,7 +289,12 @@ class Switch(BaseCanvas):
         self.bind("<FocusOut>", lambda _e: self._track.recolor(border=None))
 
     def _toggle(self, _e):
-        self.on = not self.on
+        self.set_on(not self.on)
+        self.command(self.on)
+
+    def set_on(self, on):
+        """Move the switch without calling the command."""
+        self.on = on
         initial, target = self._t, 1.0 if self.on else 0.0
 
         def step(t):
@@ -297,7 +302,6 @@ class Switch(BaseCanvas):
             self._draw()
 
         self.animate("status", 240, step)
-        self.command(self.on)
 
     def _draw(self):
         color = blend(Theme.TRACK, "#2FA876", self._t)

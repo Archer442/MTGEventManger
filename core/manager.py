@@ -5,23 +5,23 @@ from datetime import datetime
 import paths
 from core.dates import parse_date
 from core.economy import Economy
-from core.event_types import STANDARD_BO1
+from core.event_types import DEFAULT_EVENT, EVENT_TYPES
+from core.gem_movements import GemMovementsMixin
 from core.log_import import LogImportMixin
 from core.simulator import Simulator
 from core.storage import StorageMixin
 
 
-class EventManager(StorageMixin, LogImportMixin):
-    """Recorded runs of one type of event: totals of the active view (month or lifetime, all decks or one).
+class EventManager(StorageMixin, LogImportMixin, GemMovementsMixin):
+    """Recorded runs: totals of the active view (one type of event, month or lifetime, all decks or one).
 
     The calculations are in `economy` and `simulator`, which do not depend on the saved runs.
     """
 
-    event_type = STANDARD_BO1
-
     EVENTS_DIR = paths.EVENTS_DIR
     IMPORTED_FILE = os.path.join(paths.APP_FILES_DIR, "imported_runs.txt")
     METHODS_FILE = os.path.join(paths.APP_FILES_DIR, "entry_methods.json")
+    GEMS_FILE = os.path.join(paths.APP_FILES_DIR, "gem_movements.txt")
     MTGA_LOG_DIR = paths.MTGA_LOG_DIR
     MTGA_LOG_PATH = os.path.join(MTGA_LOG_DIR, "Player.log")
     PREVIOUS_LOG_PATH = os.path.join(MTGA_LOG_DIR, "Player-prev.log")
@@ -30,8 +30,8 @@ class EventManager(StorageMixin, LogImportMixin):
         """Set up the manager, create the folders if missing and load the current month."""
         os.makedirs(self.EVENTS_DIR, exist_ok=True)
         os.makedirs(os.path.dirname(self.IMPORTED_FILE), exist_ok=True)
-        self.economy = Economy(self.event_type)
-        self.simulator = Simulator(self.economy)
+        self.economies = {key: Economy(event_type) for key, event_type in EVENT_TYPES.items()}
+        self._use_event_type(DEFAULT_EVENT)
 
         self.mode = "month"
         self.selected_month = datetime.now().strftime("%Y_%m")
@@ -54,9 +54,20 @@ class EventManager(StorageMixin, LogImportMixin):
 
         self.load_current_month()
 
-    def passes_filter(self, deck):
-        """True if a run with this deck passes the active filter."""
-        return self.deck_filter is None or deck == self.deck_filter
+    def _use_event_type(self, key):
+        self.event_type = EVENT_TYPES[key]
+        self.economy = self.economies[key]
+        self.simulator = Simulator(self.economy)
+
+    def set_event_type(self, key):
+        """Show another type of event, with all its decks, and reload the view."""
+        self._use_event_type(key)
+        self.deck_filter = None
+        self._reload_active_view()
+
+    def passes_filter(self, deck, event):
+        """True if a run with this deck and type of event belongs to the active view."""
+        return event == self.event_type.key and (self.deck_filter is None or deck == self.deck_filter)
 
     def set_deck_filter(self, deck):
         """Filter statistics and history by deck (None = all) and reload the view."""
@@ -64,11 +75,12 @@ class EventManager(StorageMixin, LogImportMixin):
         self._reload_active_view()
 
     def list_decks(self):
-        """All the recorded decks (over all months), most played first; the unrecorded one ("") comes last."""
+        """Decks recorded in the active event (over all months), most played first; the unrecorded one ("") comes last."""
         counts = {}
         for path in self._month_files():
             for ev in self.read_events_file(path):
-                counts[ev["deck"]] = counts.get(ev["deck"], 0) + 1
+                if ev["event"] == self.event_type.key:
+                    counts[ev["deck"]] = counts.get(ev["deck"], 0) + 1
         return sorted(counts, key=lambda m: (m == "", -counts[m], m.lower()))
 
     def add_to_totals(self, wins, losses, payment_method, date=None):
@@ -104,7 +116,7 @@ class EventManager(StorageMixin, LogImportMixin):
         self.selected_month = month_key
         self.reset_totals()
         for ev in self.read_events_file(self.month_file(month_key=month_key)):
-            if self.passes_filter(ev["deck"]):
+            if self.passes_filter(ev["deck"], ev["event"]):
                 self.add_to_totals(ev["wins"], ev["losses"], ev["method"], ev["date"])
 
     def load_current_month(self):
@@ -117,7 +129,7 @@ class EventManager(StorageMixin, LogImportMixin):
         self.reset_totals()
         for path in self._month_files():
             for ev in self.read_events_file(path):
-                if self.passes_filter(ev["deck"]):
+                if self.passes_filter(ev["deck"], ev["event"]):
                     self.add_to_totals(ev["wins"], ev["losses"], ev["method"], ev["date"])
 
     def reset_totals(self):
@@ -150,27 +162,35 @@ class EventManager(StorageMixin, LogImportMixin):
             self.total_gold_spent, self.total_packs, self.gem_balance, self.total_events,
             per_deck=self.deck_filter is not None)
 
+    def has_runs(self):
+        """True if at least one run of any event has ever been recorded."""
+        return any(self.read_events_file(path) for path in self._month_files())
+
     def overall_gem_balance(self):
-        """Gems won minus gems spent over ALL the months: gems do not reset when a month starts."""
-        balance = 0
+        """Gems won minus gems spent over ALL the months and ALL the events, plus the manual movements.
+        The gems set aside do not count, but the entries paid with gems always do: those were really spent.
+        MTGA has a single gem wallet, which does not reset when a month starts."""
+        balance = sum(movement["amount"] for movement in self.read_gem_movements())
         for path in self._month_files():
             for ev in self.read_events_file(path):
-                balance += self.economy.get_event_reward(ev["wins"], ev["date"])[0]
+                economy = self.economies[ev["event"]]
+                if not ev["aside"]:
+                    balance += economy.get_event_reward(ev["wins"], ev["date"])[0]
                 if ev["method"] == "gemme":
-                    balance -= self.event_type.gem_cost
+                    balance -= economy.event_type.gem_cost
         return balance
 
     def get_event_history(self, filtered=True):
-        """Return the list of events for the active view (newest first).
-        With filtered=False the deck filter is ignored."""
+        """Return the runs of the active view (newest first).
+        With filtered=False the deck filter is ignored, the type of event is not."""
         if self.mode == "month":
             events = self.read_events_file(self.month_file(month_key=self.selected_month))
         else:
             events = []
             for path in self._month_files():
                 events.extend(self.read_events_file(path))
-        if filtered:
-            events = [ev for ev in events if self.passes_filter(ev["deck"])]
+        events = [ev for ev in events if (
+            self.passes_filter(ev["deck"], ev["event"]) if filtered else ev["event"] == self.event_type.key)]
         # The sort is stable: within the same day the insertion order is kept
         events.sort(key=lambda ev: parse_date(ev["date"]) or datetime.min)
         return events[::-1]

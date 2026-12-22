@@ -15,6 +15,16 @@ class FormattingMixin:
         "max": Theme.TROPHY,
     }
 
+    def _event_name(self, key=None):
+        """Name of a type of event (default: the one being shown)."""
+        return t("event_" + (key or self.manager.event_type.key))
+
+    def _entry_text(self, method):
+        event_type = self.manager.event_type
+        if method == "gemme":
+            return t("entry_gems", n=self._num(event_type.gem_cost))
+        return t("entry_gold", n=self._num(event_type.gold_cost))
+
     @staticmethod
     def _shorten(text, maximum):
         return text if len(text) <= maximum else text[:maximum - 1].rstrip() + "…"
@@ -29,6 +39,12 @@ class FormattingMixin:
     def _dec(x):
         """Number with at most one decimal, without a trailing ",0" (4 / 4,5)."""
         text = f"{x:.1f}".rstrip("0").rstrip(".")
+        return text if i18n.language() == "en" else text.replace(".", ",")
+
+    @staticmethod
+    def _pct(x):
+        """Percentage with exactly one decimal, for the figures in a column or in a ring (56.0% / 56,0%)."""
+        text = f"{x:.1f}%"
         return text if i18n.language() == "en" else text.replace(".", ",")
 
     @classmethod
@@ -65,10 +81,10 @@ class FormattingMixin:
         title = t("ex_h_" + b["outcome"])
         return f"★  {title}" if b["outcome"] == "max" else title
 
-    def _table_row(self, first_cell, wins, losses, method, deck=None, date=None, uncertain=False):
+    def _table_row(self, first_cell, wins, losses, method, deck=None, date=None, uncertain=False, aside=False):
         """History row: the color comes from the economic balance, not from the number of wins alone."""
         b = self.manager.economy.event_balance(wins, method, date)
-        entry = t("gold_2500") if b["method"] == "oro" else t("gems_375")
+        entry = self._entry_text(b["method"])
         color = self.OUTCOME_COLORS[b["outcome"]]
 
         def reward(value, reward_color):
@@ -80,10 +96,10 @@ class FormattingMixin:
             (f"{wins} – {losses}  ★", Theme.TROPHY) if maximum else (f"{wins} – {losses}", Theme.TEXT),
             (self._balance_word(b), color),
             (entry + "  ?", Theme.ORANGE) if uncertain else (entry, Theme.TEXT_2),
-            reward(b["gems"], Theme.GEM),
+            reward(b["gems"], Theme.TEXT_3 if aside else Theme.GEM),
             reward(b["packs"], Theme.PACK),
             reward(b["pip"], Theme.PIP),
         ]
         if deck is not None:
             cells.insert(3, (deck, Theme.TEXT) if deck else ("–", Theme.TEXT_3))
-        return {"v": wins, "s": losses, "color": color, "cells": cells}
+        return {"v": wins, "s": losses, "color": color, "cells": cells, "checked": aside}

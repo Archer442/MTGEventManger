@@ -14,7 +14,7 @@ class SimulatorWindowMixin:
         gold = 10000
         rows, shop, self_sustaining = self.manager.simulator.winrate_table(gold=gold)
         threshold = self.manager.simulator.breakeven_winrate()
-        user_wr = round(current_wr) if current_wr is not None else None
+        user_wr = round(current_wr) if current_wr is not None and 0 <= current_wr <= 100 else None
 
         window = ui.Window(parent, self.anim, t("wr_table_title"), background=Theme.CARD)
         window.resizable(False, False)
@@ -87,7 +87,7 @@ class SimulatorWindowMixin:
 
     def _open_simulation_dialog(self):
         """Monte Carlo simulator that automatically reinvests the gems."""
-        sim = ui.Window(self.root, self.anim, t("sim_title"), modal=False)
+        sim = ui.Window(self.root, self.anim, t("sim_title", event=self._event_name()), modal=False)
         sim.minsize(px(880), px(560))
         body = tk.Frame(sim, bg=Theme.BACKGROUND, padx=px(20), pady=px(18))
         body.pack(fill=tk.BOTH, expand=True)

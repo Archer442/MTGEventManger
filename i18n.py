@@ -1,9 +1,4 @@
-import json
-import os
-
-from paths import APP_FILES_DIR, write_file
-
-CONFIG_FILE = os.path.join(APP_FILES_DIR, "config.json")
+import settings
 
 LANGUAGES = [
     ("en", "English"),
@@ -25,13 +20,40 @@ MONTH_NAMES = {
 
 TEXTS = {
     "en": {
-        "app_title": "MTGA Standard Event BO1 — Economy Manager",
-        "header_title": "Standard Event BO1",
+        "app_title": "MTGA Event Manager",
+        "gems_title": "Edit gems",
+        "gems_note": "Record the gems you spend or receive outside events. They change only the event gems and the gem entries, not your statistics. Gems already set aside with the checkbox in the run history must not be recorded here too.",
+        "auto_aside": "Set aside next gems",
+        "hint_aside": "Set these gems aside: they will not count in the event gems",
+        "hint_not_aside": "Gems set aside. Click to put them back in the event gems",
+        "hint_gems": "Record gems spent or received outside events",
+        "toast_auto_aside": "{event}: the gems of the next runs will not count in the event gems",
+        "toast_no_auto_aside": "{event}: the gems of the next runs will count in the event gems",
+        "toast_aside": "Gems set aside: they no longer count in the event gems",
+        "toast_not_aside": "Gems back in the event gems",
+        "ex_gems_aside": "You set aside the gems you won, so your event gems go down by the whole entry ({c}).",
+        "ex_gold_received_aside": "You spent {o} gold (about {c} gems at store prices) and received {g} gems, which you set aside: they are not in your event gems.",
+        "gems_balance": "Event gems: {n}",
+        "gems_out": "Spent",
+        "gems_in": "Received",
+        "gems_amount": "Gems",
+        "gems_detail": "Note (optional)",
+        "gems_record": "Record",
+        "gems_col_note": "Note",
+        "gems_empty": "No gem changes recorded by hand.",
+        "gems_err_title": "Gems",
+        "gems_err_msg": "Enter a number of gems between 1 and 1,000,000.",
+        "window_title": "MTGA {event} — Economy Manager",
+        "event_standard_bo1": "Standard Event BO1",
+        "event_historic_bo1": "Historic Event BO1",
+        "event_pioneer_bo1": "Pioneer Event BO1",
         "lifetime": "Lifetime",
         "btn_add": "+  Add event",
         "btn_simulate": "Simulate runs",
         "res_gold": "Gold spent",
-        "res_gems": "Gems balance",
+        "res_gems": "Event gems",
+        "hint_event_gems": "Gems won that you can spend on events without touching the ones you already had",
+        "hint_event_gems_negative": "You used {n} gems of your own reserve on MTG Arena",
         "res_entries": "Gem entries",
         "res_packs": "Packs won",
         "res_pip": "Play-In Points",
@@ -50,6 +72,7 @@ TEXTS = {
         "btn_edit": "Edit",
         "btn_delete": "Delete",
         "btn_cancel": "Cancel",
+        "btn_close": "Close",
         "btn_ok": "OK",
         "btn_save_new": "Save event",
         "btn_save_edit": "Save changes",
@@ -57,6 +80,9 @@ TEXTS = {
         "btn_simulating": "Simulating…",
         "btn_record": "Record anyway",
         "table_empty": "No runs in this period.\nAdd an event or import it from the MTG Arena log.",
+        "table_first_use": "No runs yet.\n\nTo import them automatically, turn on Detailed Logs in MTG Arena\n(Settings → Account → Detailed Logs) and restart the game.\nYou can also add a run by hand with “Add event”.",
+        "toast_error": "Something went wrong: details saved in errors.log",
+        "fatal_error": "The app has to close because of an error:\n{e}\n\nYour runs are safe. The details are in\n{path}",
         "col_date": "Date",
         "col_score": "Score",
         "col_entry": "Entry",
@@ -91,6 +117,7 @@ TEXTS = {
         "ex_value_packs": "{packs}  (store value {v} gems)",
         "ex_value_pip": "{n}  (not valued)",
         "ex_none": "none",
+        "ex_none_pip": "none",
         "ex_flow": "Currency in / out",
         "ex_flow_value": "−{o} gold, +{g} gems",
         "ex_liquid": "Spendable currency",
@@ -99,9 +126,9 @@ TEXTS = {
         "ex_net": "Including packs",
         "ex_net_value": "{s} gem-eq.",
         "ex_gems_received": "You spent {c} gems on the entry and received {g} gems.",
-        "ex_gems_surplus": "That pays the entry back with {a} gems to spare: your gem balance grows by {a} and the run funded itself.",
-        "ex_gems_short": "That is {m} gems short of the entry, so your gem balance goes down by {m}.",
-        "ex_gold_received": "You spent {o} gold (about {c} gems at store prices) and received {g} gems, which go into your gem balance.",
+        "ex_gems_surplus": "That pays the entry back with {a} gems to spare: your event gems go up by {a} and the run funded itself.",
+        "ex_gems_short": "That is {m} gems short of the entry, so your event gems go down by {m}.",
+        "ex_gold_received": "You spent {o} gold (about {c} gems at store prices) and received {g} gems, which are added to your event gems.",
         "ex_gold_enough": "They are enough to pay for a new entry with gems ({c}).",
         "ex_gold_not_enough": "On their own they are not enough for a new entry with gems ({c} needed).",
         "ex_gold_short": "In currency you got back {g} of {c} gems ({p}% of what you spent): {m} gems short, i.e. {mh} gold. The gold itself does not come back — that is the normal cost of entering with gold.",
@@ -110,9 +137,9 @@ TEXTS = {
         "ex_packs_even": "Counting {packs} at store price ({v} gems), the overall balance breaks even.",
         "ex_packs_negative": "Even counting {packs} at store price ({v} gems), the overall balance is −{n} gem-equivalent.",
         "ex_packs_none": "No packs this time: the overall balance is −{n} gem-equivalent.",
-        "ex_packs_note": "The pack value is for comparison only: it is not added to your gem balance and does not pay for further entries.",
+        "ex_packs_note": "The pack value is for comparison only: it is not added to your event gems and does not pay for further entries.",
         "ex_pip": "You also earned {n} Play-In Point. Play-In Points are used for Qualifier Play-In events and have no store price, so they are not counted in the value.",
-        "ex_note": "Store reference: 1 pack = 1,000 gold = 200 gems, so 2,500 gold ≈ 500 gems. The pack value is only used to compare; the Gems balance only counts gems you actually received.",
+        "ex_note": "Store reference: 1 pack = 1,000 gold = 200 gems, so 2,500 gold ≈ 500 gems. The pack value is only used to compare; event gems only count real gems.",
         "btn_decks": "Decks",
         "folder_error_title": "Cannot open the folder",
         "filter_all_decks": "All decks",
@@ -128,8 +155,8 @@ TEXTS = {
         "dlg_deck": "Deck (optional)",
         "update_available": "Version {v} is available  (you have {current})",
         "btn_download": "Download",
-        "gold_2500": "Gold (2,500)",
-        "gems_375": "Gems (375)",
+        "entry_gold": "Gold ({n})",
+        "entry_gems": "Gems ({n})",
         "status_no_events": "No events recorded",
         "status_positive": "WORTH IT! You're beating the Shop",
         "status_neutral": "BREAK EVEN with the Shop",
@@ -138,7 +165,7 @@ TEXTS = {
         "toast_saved": "Event saved",
         "toast_edited": "Changes saved",
         "toast_no_runs": "No new completed runs found in MTGA log",
-        "toast_imported": "Imported {n} new Standard Event BO1 run(s) from MTGA log!",
+        "toast_imported": "Imported {n} new run(s) from MTGA log: {events}",
         "popup_delete_title": "Delete event",
         "popup_delete_msg": "Do you want to permanently delete the event from {date} ({v}W – {s}L)?",
         "popup_log_title": "MTGA log setup",
@@ -163,9 +190,9 @@ TEXTS = {
         "dlg_pip": "Play-In Point",
         "dlg_incomplete_title": "Incomplete result",
         "dlg_incomplete_msg": "Select both wins and losses.",
-        "dlg_balance_title": "Insufficient gem balance",
-        "dlg_balance_msg": "You only have {g} gems won from events (375 needed).\nDo you want to record it anyway?",
-        "sim_title": "Standard Event BO1 Simulator",
+        "dlg_balance_title": "Not enough event gems",
+        "dlg_balance_msg": "Event gems: {g} ({c} needed).\nDo you want to record it anyway?",
+        "sim_title": "{event} Simulator",
         "sim_starting_gold": "Starting gold",
         "sim_num_events": "# of events",
         "sim_wr_pct": "Match win rate (%)",
@@ -223,6 +250,7 @@ TEXTS = {
         "sim_err_events_msg": "Enter a number of events between 1 and 5,000.",
         "sim_err_run_title": "Simulation failed",
         "shop_gems_counted": "gems counted too (200 = 1 pack)",
+        "toast_logs_disabled": "Detailed Logs are off in MTG Arena: runs can't be imported. Press “Import from log” for help.",
         "toast_log_error": "Log import failed, retrying: {error}",
         "toast_uncertain": "Imported {n} run(s); entry currency not found for {i}: check the ones marked with ?",
         "save_error_title": "Could not save",
@@ -234,13 +262,40 @@ TEXTS = {
         "migration_failed": "Your saved runs could not be copied to the new folder:\n{e}\n\nNothing was lost: they are still in\n{path}\n\nClose the app and try again.",
     },
     "it": {
-        "app_title": "MTGA Standard Event BO1 — Economy Manager",
-        "header_title": "Standard Event BO1",
+        "app_title": "MTGA Event Manager",
+        "gems_title": "Modifica gemme",
+        "gems_note": "Segna le gemme spese o ricevute fuori dagli eventi. Cambiano solo le gemme da eventi e gli ingressi in gemme, non le statistiche. Le gemme già messe da parte con la spunta nello storico non vanno segnate anche qui.",
+        "auto_aside": "Metti da parte le prossime gemme",
+        "hint_aside": "Metti da parte queste gemme: non contano nelle gemme da eventi",
+        "hint_not_aside": "Gemme messe da parte. Clicca per rimetterle nelle gemme da eventi",
+        "hint_gems": "Segna gemme spese o ricevute fuori dagli eventi",
+        "toast_auto_aside": "{event}: le gemme delle prossime run non conteranno nelle gemme da eventi",
+        "toast_no_auto_aside": "{event}: le gemme delle prossime run conteranno nelle gemme da eventi",
+        "toast_aside": "Gemme messe da parte: non contano più nelle gemme da eventi",
+        "toast_not_aside": "Gemme rimesse nelle gemme da eventi",
+        "ex_gems_aside": "Le gemme vinte le hai messe da parte, quindi le gemme da eventi scendono di tutto l'ingresso ({c}).",
+        "ex_gold_received_aside": "Hai speso {o} oro (circa {c} gemme ai prezzi dello store) e ricevuto {g} gemme, che hai messo da parte: non sono nelle gemme da eventi.",
+        "gems_balance": "Gemme da eventi: {n}",
+        "gems_out": "Spese",
+        "gems_in": "Ricevute",
+        "gems_amount": "Gemme",
+        "gems_detail": "Nota (facoltativa)",
+        "gems_record": "Registra",
+        "gems_col_note": "Nota",
+        "gems_empty": "Nessuna modifica alle gemme fatta a mano.",
+        "gems_err_title": "Gemme",
+        "gems_err_msg": "Inserisci un numero di gemme tra 1 e 1.000.000.",
+        "window_title": "MTGA {event} — Economy Manager",
+        "event_standard_bo1": "Standard Event BO1",
+        "event_historic_bo1": "Historic Event BO1",
+        "event_pioneer_bo1": "Pioneer Event BO1",
         "lifetime": "Lifetime",
         "btn_add": "+  Aggiungi evento",
         "btn_simulate": "Simula run",
         "res_gold": "Oro speso",
-        "res_gems": "Saldo gemme",
+        "res_gems": "Gemme da eventi",
+        "hint_event_gems": "Gemme vinte che puoi spendere in eventi senza toccare quelle che avevi già",
+        "hint_event_gems_negative": "Hai usato {n} gemme della tua riserva su Arena",
         "res_entries": "Ingressi in gemme",
         "res_packs": "Buste vinte",
         "res_pip": "Play-In Point",
@@ -259,6 +314,7 @@ TEXTS = {
         "btn_edit": "Modifica",
         "btn_delete": "Elimina",
         "btn_cancel": "Annulla",
+        "btn_close": "Chiudi",
         "btn_ok": "OK",
         "btn_save_new": "Salva evento",
         "btn_save_edit": "Salva modifiche",
@@ -266,6 +322,9 @@ TEXTS = {
         "btn_simulating": "Simulo…",
         "btn_record": "Registra",
         "table_empty": "Nessuna run in questo periodo.\nAggiungi un evento o importalo dal log di MTG Arena.",
+        "table_first_use": "Ancora nessuna run.\n\nPer importarle in automatico attiva i Detailed Logs in MTG Arena\n(Impostazioni → Account → Detailed Logs) e riavvia il gioco.\nPuoi anche aggiungerne una a mano con “Aggiungi evento”.",
+        "toast_error": "Qualcosa è andato storto: dettagli salvati in errors.log",
+        "fatal_error": "L'app deve chiudersi per un errore:\n{e}\n\nLe tue run sono al sicuro. I dettagli sono in\n{path}",
         "col_date": "Data",
         "col_score": "Score",
         "col_entry": "Ingresso",
@@ -300,6 +359,7 @@ TEXTS = {
         "ex_value_packs": "{packs}  (valore store {v} gemme)",
         "ex_value_pip": "{n}  (non valutati)",
         "ex_none": "nessuna",
+        "ex_none_pip": "nessuno",
         "ex_flow": "Valuta spesa / ricevuta",
         "ex_flow_value": "−{o} oro, +{g} gemme",
         "ex_liquid": "Valuta spendibile",
@@ -308,9 +368,9 @@ TEXTS = {
         "ex_net": "Contando le buste",
         "ex_net_value": "{s} gemme equivalenti",
         "ex_gems_received": "Hai speso {c} gemme per l'ingresso e ne hai ricevute {g}.",
-        "ex_gems_surplus": "Ripagano l'ingresso e ne avanzano {a}: il saldo gemme sale di {a} e la run si è finanziata da sola.",
-        "ex_gems_short": "Ne mancano {m} per ripagare l'ingresso, quindi il saldo gemme scende di {m}.",
-        "ex_gold_received": "Hai speso {o} oro (circa {c} gemme ai prezzi dello store) e ricevuto {g} gemme, che entrano nel saldo gemme.",
+        "ex_gems_surplus": "Ripagano l'ingresso e ne avanzano {a}: le gemme da eventi salgono di {a} e la run si è finanziata da sola.",
+        "ex_gems_short": "Ne mancano {m} per ripagare l'ingresso, quindi le gemme da eventi scendono di {m}.",
+        "ex_gold_received": "Hai speso {o} oro (circa {c} gemme ai prezzi dello store) e ricevuto {g} gemme, che si aggiungono alle gemme da eventi.",
         "ex_gold_enough": "Bastano per pagare un nuovo ingresso in gemme ({c}).",
         "ex_gold_not_enough": "Da sole non bastano per un nuovo ingresso in gemme (ne servono {c}).",
         "ex_gold_short": "In valuta hai recuperato {g} gemme su {c} ({p}% della spesa): ne mancano {m}, cioè {mh} oro. L'oro investito non torna: è il costo normale di un ingresso pagato in oro.",
@@ -319,9 +379,9 @@ TEXTS = {
         "ex_packs_even": "Contando {packs} al prezzo dello store ({v} gemme), il bilancio complessivo è in pareggio.",
         "ex_packs_negative": "Anche contando {packs} al prezzo dello store ({v} gemme), il bilancio complessivo resta di −{n} gemme equivalenti.",
         "ex_packs_none": "Nessuna busta questa volta: il bilancio complessivo è di −{n} gemme equivalenti.",
-        "ex_packs_note": "Il valore delle buste serve solo per il confronto: non entra nel saldo gemme e non finanzia altri ingressi.",
+        "ex_packs_note": "Il valore delle buste serve solo per il confronto: non entra nelle gemme da eventi e non finanzia altri ingressi.",
         "ex_pip": "In più hai ottenuto {n} Play-In Point. I Play-In Point servono per le qualificazioni e non hanno un prezzo nello store, quindi non sono conteggiati nel valore.",
-        "ex_note": "Riferimento dello store: 1 busta = 1.000 oro = 200 gemme, quindi 2.500 oro ≈ 500 gemme. Il valore delle buste serve solo per il confronto; il Saldo gemme conta solo le gemme ricevute davvero.",
+        "ex_note": "Riferimento dello store: 1 busta = 1.000 oro = 200 gemme, quindi 2.500 oro ≈ 500 gemme. Il valore delle buste serve solo per il confronto; le gemme da eventi contano solo gemme vere.",
         "btn_decks": "Mazzi",
         "folder_error_title": "Impossibile aprire la cartella",
         "filter_all_decks": "Tutti i mazzi",
@@ -337,8 +397,8 @@ TEXTS = {
         "dlg_deck": "Mazzo (facoltativo)",
         "update_available": "È disponibile la versione {v}  (hai la {current})",
         "btn_download": "Scarica",
-        "gold_2500": "Oro (2.500)",
-        "gems_375": "Gemme (375)",
+        "entry_gold": "Oro ({n})",
+        "entry_gems": "Gemme ({n})",
         "status_no_events": "Nessun evento registrato",
         "status_positive": "WORTH IT! Stai battendo lo Shop",
         "status_neutral": "IN PAREGGIO con lo Shop",
@@ -347,7 +407,7 @@ TEXTS = {
         "toast_saved": "Evento salvato",
         "toast_edited": "Modifiche salvate",
         "toast_no_runs": "Nessuna nuova run conclusa nel log di MTGA",
-        "toast_imported": "Importati {n} nuovi Standard Event BO1 dal log di MTGA!",
+        "toast_imported": "Importate {n} nuove run dal log di MTGA: {events}",
         "popup_delete_title": "Elimina evento",
         "popup_delete_msg": "Vuoi eliminare definitivamente l'evento del {date} ({v}V – {s}S)?",
         "popup_log_title": "Configurazione log MTGA",
@@ -372,9 +432,9 @@ TEXTS = {
         "dlg_pip": "Play-In Point",
         "dlg_incomplete_title": "Risultato incompleto",
         "dlg_incomplete_msg": "Scegli sia le vittorie sia le sconfitte.",
-        "dlg_balance_title": "Saldo gemme insufficiente",
-        "dlg_balance_msg": "Hai solo {g} gemme vinte dagli eventi (servono 375).\nVuoi registrare comunque l'evento?",
-        "sim_title": "Simulatore Standard Event BO1",
+        "dlg_balance_title": "Gemme da eventi insufficienti",
+        "dlg_balance_msg": "Gemme da eventi: {g} (ne servono {c}).\nVuoi registrare comunque l'evento?",
+        "sim_title": "Simulatore {event}",
         "sim_starting_gold": "Oro iniziale",
         "sim_num_events": "N° eventi",
         "sim_wr_pct": "Win rate partite (%)",
@@ -432,6 +492,7 @@ TEXTS = {
         "sim_err_events_msg": "Inserisci un numero di eventi compreso tra 1 e 5.000.",
         "sim_err_run_title": "Simulazione non riuscita",
         "shop_gems_counted": "gemme comprese (200 = 1 busta)",
+        "toast_logs_disabled": "Detailed Logs spenti in MTG Arena: le run non si importano. Premi “Importa da log” per la guida.",
         "toast_log_error": "Importazione non riuscita, riprovo: {error}",
         "toast_uncertain": "Importate {n} run; valuta d'ingresso non trovata per {i}: controlla quelle con il ?",
         "save_error_title": "Salvataggio non riuscito",
@@ -445,24 +506,9 @@ TEXTS = {
 }
 
 
-def load_language(config_file=CONFIG_FILE):
-    try:
-        if os.path.isfile(config_file):
-            with open(config_file, "r", encoding="utf-8") as f:
-                code = json.load(f).get("lang", "en")
-                if code in TEXTS:
-                    return code
-    except Exception:
-        pass
-    return "en"
-
-
-def save_language(code):
-    try:
-        os.makedirs(APP_FILES_DIR, exist_ok=True)
-        write_file(CONFIG_FILE, json.dumps({"lang": code}))
-    except Exception:
-        pass
+def load_language(config_file=None):
+    code = settings.load(config_file).get("lang")
+    return code if code in TEXTS else "en"
 
 
 _current_language = load_language()
@@ -482,7 +528,7 @@ def set_language(code):
     global _current_language
     if code in TEXTS:
         _current_language = code
-        save_language(code)
+        settings.save(lang=code)
 
 
 def t(key, **kwargs):
