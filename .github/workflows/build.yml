@@ -16,11 +16,11 @@ jobs:
         os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: System Tkinter
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y python3-tk python3-venv xvfb
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: runner.os == 'Windows'
         with:
           python-version: "3.13"
@@ -44,23 +44,48 @@ jobs:
           pip install pyinstaller
           pyinstaller MTGAEventManager.spec
           Move-Item "dist/MTGA Event Manager.exe" "MTGA-Event-Manager-windows.exe"
-      - uses: actions/upload-artifact@v4
+      - name: Start the executable (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a /usr/bin/python3 tests/smoke_executable.py dist/MTGA-Event-Manager
+      - name: Start the executable (Windows)
+        if: runner.os == 'Windows'
+        run: python tests/smoke_executable.py MTGA-Event-Manager-windows.exe
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ runner.os }}
           path: |
             MTGA-Event-Manager-linux-x86_64.tar.gz
             MTGA-Event-Manager-windows.exe
 
+  # Runs on every push, so a problem in the packaging shows up before the day of the release;
+  # only a tag publishes
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
+          path: files
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" MTGA-Event-Manager-* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+      - name: Release notes from the changelog
+        run: |
+          version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' version.py)
+          awk -v version="$version" '/^## /{found = ($2 == version); next} found' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+          cat notes.md
+          ls -l files
+          test "$(ls files | wc -l)" -eq 2
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag is $GITHUB_REF_NAME but version.py says $VERSION"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
