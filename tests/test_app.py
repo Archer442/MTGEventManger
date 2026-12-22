@@ -14,6 +14,7 @@ sys.path.insert(0, ROOT)
 
 import i18n
 import paths
+from core import migration
 from core.economy import Economy
 from core.event_types import STANDARD_BO1
 from core.manager import EventManager
@@ -39,13 +40,13 @@ class WithTempDirs(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        data, log = os.path.join(folder.name, "dati"), os.path.join(folder.name, "log")
+        data, log = os.path.join(folder.name, "data"), os.path.join(folder.name, "log")
         os.makedirs(log)
         self.folder = folder.name
         self.log, self.previous_log = os.path.join(log, "Player.log"), os.path.join(log, "Player-prev.log")
         patches = mock.patch.multiple(
-            EventManager, DATA_DIR=data, IMPORTED_FILE=os.path.join(data, "log_importati.txt"),
-            METHODS_FILE=os.path.join(data, "metodi_ingresso.json"), MTGA_LOG_PATH=self.log,
+            EventManager, DATA_DIR=data, IMPORTED_FILE=os.path.join(data, "imported_runs.txt"),
+            METHODS_FILE=os.path.join(data, "entry_methods.json"), MTGA_LOG_PATH=self.log,
             PREVIOUS_LOG_PATH=self.previous_log)
         patches.start()
         self.addCleanup(patches.stop)
@@ -144,7 +145,7 @@ class TestStorage(WithTempDirs):
         self.m.add_event(3, 3, "oro", "10/12/2026", "Red")
         ev = self.m.get_event_history()[0]
         updated = self.m.update_event(ev["file"], ev["index"], 4, 3, "oro", date="30/11/2026")
-        self.assertTrue(updated["file"].endswith("eventi_2026_11.txt"))
+        self.assertTrue(updated["file"].endswith("events_2026_11.txt"))
         self.assertEqual(self.events(), [("30/11/2026", 4, 3, "oro", False, "Red")])
 
     def test_history_sorted_by_date(self):
@@ -166,6 +167,46 @@ class TestStorage(WithTempDirs):
         self.assertEqual(vs, {"Gold": -7.0, "Gems": 1.2})
         self.m.set_deck_filter("Gold")
         self.assertEqual(self.m.shop_comparison()["difference"], -7.0)
+
+
+class TestMigration(WithTempDirs):
+    def setUp(self):
+        super().setUp()
+        self.old, self.new = os.path.join(self.folder, "dati"), os.path.join(self.folder, "copied")
+        os.makedirs(self.old)
+        self.files = {"eventi_2026_11.txt": "10/11/2026;3;3;oro?;Red\n", "eventi_2026_12.txt": "10/12/2026;7;0;gemme\n",
+                      "log_importati.txt": "a\nb\n", "metodi_ingresso.json": "{}", "config.json": '{"lang": "it"}',
+                      "app.lock": "", "notes.txt": "mine"}
+        for name, text in self.files.items():
+            self.write(text, os.path.join(self.old, name))
+
+    def content(self, folder):
+        out = {}
+        for name in os.listdir(folder):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                out[name] = f.read()
+        return out
+
+    def test_copies_with_new_names_and_keeps_the_old_folder(self):
+        self.assertTrue(migration.is_needed(self.old, self.new))
+        migration.copy_old_data(self.old, self.new)
+        self.assertEqual(self.content(self.new), {
+            "events_2026_11.txt": self.files["eventi_2026_11.txt"], "events_2026_12.txt": self.files["eventi_2026_12.txt"],
+            "imported_runs.txt": "a\nb\n", "entry_methods.json": "{}", "config.json": '{"lang": "it"}'})
+        self.assertEqual(self.content(self.old), self.files)
+        self.assertFalse(migration.is_needed(self.old, self.new))
+
+    def test_interrupted_copy_starts_again(self):
+        with mock.patch("core.migration.shutil.copy2", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                migration.copy_old_data(self.old, self.new)
+        self.assertTrue(migration.is_needed(self.old, self.new))
+        self.assertEqual(self.content(self.old), self.files)
+        migration.copy_old_data(self.old, self.new)
+        self.assertEqual(len(os.listdir(self.new)), 5)
+
+    def test_new_installation_copies_nothing(self):
+        self.assertFalse(migration.is_needed(os.path.join(self.folder, "missing"), self.new))
 
 
 class TestMath(unittest.TestCase):

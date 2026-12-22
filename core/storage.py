@@ -15,14 +15,14 @@ class StorageMixin:
     def month_file(self, date_str=None, month_key=None):
         """Return the path of the monthly file (from a 'YYYY_MM' key, a 'dd/mm/yyyy' date or the current month)."""
         if month_key:
-            return os.path.join(self.DATA_DIR, f"eventi_{month_key}.txt")
+            return os.path.join(self.DATA_DIR, f"events_{month_key}.txt")
         if date_str:
             try:
                 dt = datetime.strptime(date_str, "%d/%m/%Y")
-                return os.path.join(self.DATA_DIR, dt.strftime("eventi_%Y_%m.txt"))
+                return os.path.join(self.DATA_DIR, dt.strftime("events_%Y_%m.txt"))
             except ValueError:
                 pass
-        file_name = datetime.now().strftime("eventi_%Y_%m.txt")
+        file_name = datetime.now().strftime("events_%Y_%m.txt")
         return os.path.join(self.DATA_DIR, file_name)
 
     def _month_files(self):
@@ -33,7 +33,7 @@ class StorageMixin:
             return []
         return [
             os.path.join(self.DATA_DIR, n) for n in sorted(names)
-            if re.match(r"^eventi_\d{4}_\d{2}\.txt$", n)
+            if re.match(r"^events_\d{4}_\d{2}\.txt$", n)
         ]
 
     def list_recorded_months(self):

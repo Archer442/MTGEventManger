@@ -75,7 +75,7 @@ Your data is kept when you replace the `.exe` with a newer version. When a new v
 - The wildcard count only includes the wildcard track (1 every 6 packs opened, every 5th one mythic), not the wildcards you may find inside the packs.
 
 ## Your data
-Everything is stored locally in `Documents\MTGA_Event_Manager\dati` (Linux: `~/.local/share/MTGA_Event_Manager/dati`): one text file per month (`eventi_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional and `?` after the currency meaning it was guessed) plus the list of imported runs. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
+Everything is stored locally in `Documents\MTGA_Event_Manager\data` (Linux: `~/.local/share/MTGA_Event_Manager/data`): one text file per month (`events_YYYY_MM.txt`, one run per line: `date;wins;losses;oro|gemme;deck`, the deck being optional and `?` after the currency meaning it was guessed) plus the list of imported runs. Up to version 2.4 the folder was called `dati`: the first start copies its files to `data` and leaves the old folder untouched as a backup. Your data is never sent anywhere; the only network request is the update check, which asks GitHub for the latest release number.
 
 ## Reporting a bug
 Open an [issue](https://github.com/Archer442/MTGEventManger/issues) and include the **version number** shown next to the title (e.g. `v2.2.0`), what you did and what you expected. If the problem is about the log import, say whether the run was paid with Gold or Gems.

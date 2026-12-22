@@ -20,8 +20,8 @@ class EventManager(StorageMixin, LogImportMixin):
     event_type = STANDARD_BO1
 
     DATA_DIR = paths.DATA_DIR
-    IMPORTED_FILE = os.path.join(DATA_DIR, "log_importati.txt")
-    METHODS_FILE = os.path.join(DATA_DIR, "metodi_ingresso.json")
+    IMPORTED_FILE = os.path.join(DATA_DIR, "imported_runs.txt")
+    METHODS_FILE = os.path.join(DATA_DIR, "entry_methods.json")
     MTGA_LOG_DIR = paths.MTGA_LOG_DIR
     MTGA_LOG_PATH = os.path.join(MTGA_LOG_DIR, "Player.log")
     PREVIOUS_LOG_PATH = os.path.join(MTGA_LOG_DIR, "Player-prev.log")

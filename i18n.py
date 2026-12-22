@@ -231,6 +231,7 @@ TEXTS = {
         "dlg_date_msg": "Enter a date as dd/mm/yyyy, not in the future.",
         "sim_limit": "At this win rate gems keep paying for new runs: stopped at {n} runs, so the packs depend on that limit.",
         "already_open": "The app is already running.",
+        "migration_failed": "Your saved runs could not be copied to the new folder:\n{e}\n\nNothing was lost: they are still in\n{path}\n\nClose the app and try again.",
     },
     "it": {
         "app_title": "MTGA Standard Event BO1 — Economy Manager",
@@ -439,14 +440,15 @@ TEXTS = {
         "dlg_date_msg": "Inserisci una data nel formato gg/mm/aaaa, non futura.",
         "sim_limit": "Con questo win rate le gemme pagano sempre nuove run: fermato a {n} run, le buste dipendono da quel limite.",
         "already_open": "L'app è già aperta.",
+        "migration_failed": "Non è stato possibile copiare le run salvate nella nuova cartella:\n{e}\n\nNon hai perso niente: sono ancora in\n{path}\n\nChiudi l'app e riprova.",
     },
 }
 
 
-def load_language():
+def load_language(config_file=CONFIG_FILE):
     try:
-        if os.path.isfile(CONFIG_FILE):
-            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+        if os.path.isfile(config_file):
+            with open(config_file, "r", encoding="utf-8") as f:
                 code = json.load(f).get("lang", "en")
                 if code in TEXTS:
                     return code
@@ -464,6 +466,12 @@ def save_language(code):
 
 
 _current_language = load_language()
+
+
+def use_saved_language(config_file):
+    """Switch to the language saved in that file, without writing anything."""
+    global _current_language
+    _current_language = load_language(config_file)
 
 
 def language():

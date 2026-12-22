@@ -15,7 +15,7 @@ def _data_dir():
         base = os.path.join(_HOME, "Documents")
     else:
         base = os.environ.get("XDG_DATA_HOME") or os.path.join(_HOME, ".local", "share")
-    return os.path.join(base, "MTGA_Event_Manager", "dati")
+    return os.path.join(base, "MTGA_Event_Manager", "data")
 
 
 def _steam_libraries(home):

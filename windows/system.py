@@ -30,11 +30,11 @@ def open_external(destination):
     subprocess.Popen(["xdg-open", destination], env=env, start_new_session=True)
 
 
-def lock_instance():
+def lock_instance(folder=EventManager.DATA_DIR):
     """Only one copy per data folder: two copies would import every run twice.
     Return the locked file (to be kept open) or None if the app is already running."""
-    os.makedirs(EventManager.DATA_DIR, exist_ok=True)
-    f = open(os.path.join(EventManager.DATA_DIR, "app.lock"), "a")
+    os.makedirs(folder, exist_ok=True)
+    f = open(os.path.join(folder, "app.lock"), "a")
     try:
         if sys.platform == "win32":
             import msvcrt
