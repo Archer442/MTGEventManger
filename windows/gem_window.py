@@ -27,27 +27,10 @@ class GemWindowMixin:
         ).pack(anchor="w", pady=(px(4), px(14)))
 
         # --- New movement ---
-        kinds = {"out": self.manager.SPENDING_KINDS, "in": self.manager.INCOME_KINDS}
-        reasons = {}
-
-        def change_direction(direction):
-            for name, control in reasons.items():
-                if name == direction:
-                    control.pack(anchor="w")
-                else:
-                    control.pack_forget()
-
         direction_sel = ui.SegmentedControl(
-            body, self.anim, [("out", t("gems_out")), ("in", t("gems_in"))], "out", change_direction,
+            body, self.anim, [("out", t("gems_out")), ("in", t("gems_in"))], "out",
             background=Theme.CARD, width=120, colors={"out": Theme.RED, "in": Theme.GREEN})
         direction_sel.pack(anchor="w")
-        reason_box = tk.Frame(body, bg=Theme.CARD)
-        reason_box.pack(anchor="w", pady=(px(10), 0))
-        for name, options in kinds.items():
-            reasons[name] = ui.SegmentedControl(
-                reason_box, self.anim, [(k, t("gems_" + k)) for k in options], options[0],
-                background=Theme.CARD, width=120)
-        change_direction("out")
 
         fields = tk.Frame(body, bg=Theme.CARD)
         fields.pack(fill=tk.X, pady=(px(12), px(16)))
@@ -65,8 +48,7 @@ class GemWindowMixin:
         table = ui.Table(
             body, self.anim, [
                 (t("col_date"), 1.0, "w", "text"),
-                (t("gems_reason"), 1.2, "w", "text"),
-                (t("gems_col_note"), 1.7, "w", "text"),
+                (t("gems_col_note"), 2.9, "w", "text"),
                 (t("col_gems"), 0.9, "e", "text"),
             ], empty=t("gems_empty"), on_change=lambda i: delete_btn.set_options(enabled=i is not None),
             on_delete=lambda: delete())
@@ -86,7 +68,6 @@ class GemWindowMixin:
             balance_label.configure(text=t("gems_balance", n=ui.format_number(self.gem_balance)))
             table.set_rows([{"v": 0, "s": 0, "cells": [
                 (m["date"], Theme.TEXT),
-                (t("gems_" + m["kind"]), Theme.TEXT),
                 (m["note"] or "–", Theme.TEXT_2 if m["note"] else Theme.TEXT_3),
                 (self._signed(m["amount"]), Theme.GREEN if m["amount"] > 0 else Theme.RED),
             ]} for m in movements])
@@ -110,7 +91,8 @@ class GemWindowMixin:
             if not 1 <= gems <= self.MAX_GEMS:
                 self._show_popup(window, t("gems_err_title"), t("gems_err_msg"), kind="warning")
                 return
-            if change(self.manager.add_gem_movement, gems, reasons[direction_sel.value].value, note_var.get()):
+            amount = gems if direction_sel.value == "in" else -gems
+            if change(self.manager.add_gem_movement, amount, note_var.get()):
                 amount_var.set("")
                 note_var.set("")
 

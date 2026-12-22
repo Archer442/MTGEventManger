@@ -229,15 +229,15 @@ class TestEventTypes(WithTempDirs):
     def test_manual_gem_movements(self):
         self.m.add_event(7, 0, "oro", "10/12/2026")
         before = (self.m.shop_comparison(), self.m.total_packs, self.m.gem_balance)
-        self.m.add_gem_movement(3400, "mastery", "December; pass")
-        self.m.add_gem_movement(1600, "bought")
+        self.m.add_gem_movement(-3400, "December; pass")
+        self.m.add_gem_movement(1600)
         self.assertEqual(self.m.overall_gem_balance(), 500 - 3400 + 1600)
         self.m._reload_active_view()
         self.assertEqual((self.m.shop_comparison(), self.m.total_packs, self.m.gem_balance), before)
         self.write("damaged line\n", self.m.GEMS_FILE, mode="a")
         movements = self.m.read_gem_movements()
-        self.assertEqual([(m["amount"], m["kind"], m["note"]) for m in movements],
-                         [(-3400, "mastery", "December, pass"), (1600, "bought", "")])
+        self.assertEqual([(m["amount"], m["note"]) for m in movements],
+                         [(-3400, "December, pass"), (1600, "")])
         self.m.delete_gem_movement(movements[0]["index"])
         self.assertEqual(self.m.overall_gem_balance(), 2100)
 
